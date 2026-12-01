@@ -47,7 +47,7 @@ app/kria-pynq/validation_logs/
 **/*.summary
 **/*.json
 
-# Agent chat handoffs stay local; notes already tracked under .copilot/chats stay in the tree
+# Agent chat handoffs stay local and untracked on every branch (since 2026-12-01)
 .copilot/chats/
 # Claude Code session state and agent worktrees
 .claude/
