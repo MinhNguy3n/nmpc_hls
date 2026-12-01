@@ -46,3 +46,6 @@ hw/hdl/*_dump.txt
 *.pdf
 # Paper sources stay local (double-blind review)
 paper/
+
+# Agent chat handoffs stay local and untracked on every branch (since 2026-12-01)
+.copilot/chats/
