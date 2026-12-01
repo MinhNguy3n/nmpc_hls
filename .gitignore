@@ -8,3 +8,6 @@ test.dSYM
 
 *.DS_Store
 .DS_Store
+
+# Agent chat handoffs stay local and untracked on every branch (since 2026-12-01)
+.copilot/chats/
