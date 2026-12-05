@@ -1,0 +1,23 @@
+# Option 2 evaluation block: selected T1 (PX4CL_W 8) vs fresh B1, R1/R2 x seeds 1-5,
+# interleaved by seed, first arm alternating (as h0_sil.txt). MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0.
+# STAGE TAG MODE REF SEED LEAD_S [WEIGHTS]
+o2 eval_T1_R1_seed1 px4cl R1 1 0.0 8
+o2 b1_R1_seed1 b1 R1 1 0.0
+o2 b1_R2_seed1 b1 R2 1 0.0
+o2 eval_T1_R2_seed1 px4cl R2 1 0.0 8
+o2 eval_T1_R1_seed2 px4cl R1 2 0.0 8
+o2 b1_R1_seed2 b1 R1 2 0.0
+o2 b1_R2_seed2 b1 R2 2 0.0
+o2 eval_T1_R2_seed2 px4cl R2 2 0.0 8
+o2 eval_T1_R1_seed3 px4cl R1 3 0.0 8
+o2 b1_R1_seed3 b1 R1 3 0.0
+o2 b1_R2_seed3 b1 R2 3 0.0
+o2 eval_T1_R2_seed3 px4cl R2 3 0.0 8
+o2 eval_T1_R1_seed4 px4cl R1 4 0.0 8
+o2 b1_R1_seed4 b1 R1 4 0.0
+o2 b1_R2_seed4 b1 R2 4 0.0
+o2 eval_T1_R2_seed4 px4cl R2 4 0.0 8
+o2 eval_T1_R1_seed5 px4cl R1 5 0.0 8
+o2 b1_R1_seed5 b1 R1 5 0.0
+o2 b1_R2_seed5 b1 R2 5 0.0
+o2 eval_T1_R2_seed5 px4cl R2 5 0.0 8

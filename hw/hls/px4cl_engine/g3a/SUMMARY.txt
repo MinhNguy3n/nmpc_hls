@@ -1,0 +1,3 @@
+IP 1: BIT-EXACT (9044 lines); cosim: n/a
+IP 2: BIT-EXACT (12008 lines); cosim: n/a
+IP 3: BIT-EXACT (920 lines); cosim: n/a

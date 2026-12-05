@@ -15,7 +15,7 @@ T=$(date +%Y%m%d_%H%M%S)
 if pgrep -af '[M]icroXRCEAgent|[m]icro_ros_agent|[m]icro-xrce-dds-agent' ; then
   echo "REFUSED: a uXRCE-DDS agent is running on the board (HIL rule: it must not run). Stop it first."; exit 1
 fi
-if pgrep -af '[p]x4cl_server.py|[d]iag_px4cl.py'; then
+if pgrep -af '[p]x4cl_server.py|[d]iag_px4cl.py|[g]3b_bench.py'; then
   echo "REFUSED: a px4cl_server.py or diag_px4cl.py already runs (two drivers on one PL clobber its registers)"; exit 1
 fi
 for f in /etc/profile.d/pynq_venv.sh /etc/profile.d/xrt_setup.sh; do [ -f "$f" ] && source "$f"; done

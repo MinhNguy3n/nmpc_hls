@@ -7,3 +7,7 @@ cosim/run_*/
 cosim/failed_*/
 grng/ref_gen
 grng/skip_gen
+g3a/src/
+g3a/include/
+g3a/run_ip*/
+g3a/run_g3a.log

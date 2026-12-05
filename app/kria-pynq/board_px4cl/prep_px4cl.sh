@@ -16,7 +16,7 @@ echo "== $(date -u) prep_px4cl: $OV"
 if pgrep -af '[M]icroXRCEAgent|[m]icro_ros_agent|[m]icro-xrce-dds-agent' ; then
   echo "REFUSED: a uXRCE-DDS agent is running on the board (HIL rule: it must not run). Stop it first."; exit 1
 fi
-if pgrep -af '[p]x4cl_server.py|[d]iag_px4cl.py'; then
+if pgrep -af '[p]x4cl_server.py|[d]iag_px4cl.py|[g]3b_bench.py'; then
   echo "REFUSED: stop the running px4cl_server.py / diag_px4cl.py first (reprogramming under a live driver)"; exit 1
 fi
 ( cd "$OV" && python3 - <<'PY'

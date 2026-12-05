@@ -46,7 +46,64 @@ _CLAMP_DISC = ("    n2 = cx * cx + cy * cy;", "    if (n2 > a_xy_max_sq) {", "  
                "        cx = cx * scale;", "        cy = cy * scale;", "    }")
 
 
+# Option 2 (X500 re-tuning, pre-registered in .copilot/chats/2026-12-05-claude-x500-reply-g-option2-prereg.md, T4 replaced
+# by T4' at the user's request before any tuning run, .copilot/chats/2026-12-05-claude-to-claude-x500-go-option2-g3.md):
+# PX4CL_W 7-12 = T0-T5, added to the isolated config.hpp copy only and only for those W (W1-W6 copies stay byte-identical).
+# (Q x, y, z; Qf x, y, z; R; a_x/a_y box per axis): 10 deg box g tan 10 / sqrt 2 = 1.2233, 8 deg = 0.9749.
+O2_SETS = {
+    7: ("T0", (1, 1, 1), (30, 30, 30), 0.0, 1.2233),      # W3 itself (anchor, not selectable)
+    8: ("T1", (1, 1, 1), (30, 30, 30), 0.0, 0.9749),
+    9: ("T2", (1, 1, 1), (10, 10, 10), 0.0, 0.9749),
+    10: ("T3", (1, 1, 1), (100, 100, 100), 0.0, 0.9749),
+    11: ("T4'", (3, 3, 3), (30, 30, 30), 0.0, 0.9749),    # replaces T4 (R = 1 LSB), user's change 2026-12-05
+    12: ("T5", (1, 1, 3), (30, 30, 90), 0.0, 0.9749),
+}
+
+
+def o2_config(text: bytes) -> bytes:
+    """config.hpp with PX4CL_W 7-12 (O2_SETS) and the a_x/a_y box as PX4CL_AXY_BOX (1.2233 unless the set says so)."""
+    nl = b"\r\n" if b"\r\n" in text else b"\n"
+    anchor = b"    #ifndef PX4CL_W" + nl + b"    #define PX4CL_W 1" + nl + b"    #endif" + nl
+    if text.count(anchor) != 1:
+        raise ValueError("config.hpp: PX4CL_W default not found")
+    box = [b"    #if PX4CL_W == %d" % w if i == 0 else b"    #elif PX4CL_W == %d" % w for i, w in enumerate(O2_SETS)]
+    box = nl.join(f"{b.decode()}{nl.decode()}    #define PX4CL_AXY_BOX {v[4]}".encode() for b, v in zip(box, O2_SETS.values()))
+    text = text.replace(anchor, anchor + box + nl + b"    #else" + nl + b"    #define PX4CL_AXY_BOX 1.2233" + nl
+                        + b"    #endif" + nl)
+    for old, new in ((b" 1.2233, 1.2233,", b" PX4CL_AXY_BOX, PX4CL_AXY_BOX,"),
+                     (b" -1.2233, -1.2233,", b" -PX4CL_AXY_BOX, -PX4CL_AXY_BOX,")):
+        if text.count(old) != 1:
+            raise ValueError(f"config.hpp: {old!r} found {text.count(old)} times")
+        text = text.replace(old, new)
+    last = b"#elif PX4CL_W == 6"
+    i = text.index(last)
+    j = text.index(b"#endif", i)
+    blocks = b""
+    for w, (name, q, qf, r, _) in O2_SETS.items():
+        blocks += (b"#elif PX4CL_W == %d" % w + nl
+                   + f"    // option 2 {name}".encode() + nl
+                   + f"    const _hw_top_real  _Q[] =  {{{q[0]}, {q[1]}, {q[2]}, 0, 0, 0, 0, 0, 0, 0, 0, 0}};".encode() + nl
+                   + f"    const _hw_top_real  _Qf[] =  {{{qf[0]}, {qf[1]}, {qf[2]}, 0, 0, 0, 0, 0, 0, 0, 0, 0}};".encode() + nl
+                   + f"    const _hw_top_real  _R[] =  {{{r}, {r}, {r}}};".encode() + nl)
+    return text[:j] + blocks + text[j:]
+
+
 RNGS = ("crand", "hw")
+# G3b (2026-12-05): dump = each solve's per-iteration global best (local_bestfitness[k], as the PL writes bestfitness)
+# on stderr as "F k value", from a patched copy of hls_pso.cpp in the build folder (hw/hls/source is never edited; the
+# default build compiles the original). Only the print is added, behind PX4CL_DUMP_FITNESS.
+_DETECT_CALL = "\t\tdetectGlobalMinimum(\n\t\t\tf_ind,\n\t\t\tlocal_bestfitness,\n\t\t\tglobal_min,\n\t\t\tk,\n\t\t\ty\n\t\t);\n"
+_DUMP = ("#ifdef PX4CL_DUMP_FITNESS\n\t\tfprintf(stderr, \"F %u %.9g\\n\", k, (double)local_bestfitness[k]);\n"
+         "\t\tif (k == _pso_maxiter - 1) fflush(stderr);\n#endif\n")
+
+
+def dump_source(out_dir: Path) -> Path:
+    text = (SRC / "src/hls_pso.cpp").read_text()
+    if text.count(_DETECT_CALL) != 1:
+        raise ValueError("hls_pso.cpp: the execute() detectGlobalMinimum call was not found exactly once")
+    dst = out_dir / "hls_pso_dump.cpp"
+    dst.write_text("#include <cstdio>\n" + text.replace(_DETECT_CALL, _DETECT_CALL + _DUMP))
+    return dst
 # G2 (2026-12-05): rng "hw" = the PL's generator in place of C rand(): -DSYNTH_RAND makes hls_pso.cpp's rand_real() draw
 # from pseudoRand_gen<_pso_hw_real> (hls_pseudorand.hpp; _pso_hw_real is rand_wrapper's own output type
 # ap_fixed<32,17,AP_RND_INF,AP_SAT_SYM}, so the values are bit-identical to the PL stream, app/x500/g_rng.py). In the
@@ -60,14 +117,15 @@ _RNG_CTOR_SKIP = ("pseudoRand_gen()\n{\n    const char *skip = getenv(\"GRNG_SKI
                   "        else { this->core_index = 0; flag = !flag; }\n    }\n}")
 
 
-def _tag(point: str, clamp: str, evaluator: str = "deployed", rng: str = "crand") -> str:
+def _tag(point: str, clamp: str, evaluator: str = "deployed", rng: str = "crand", dump: bool = False) -> str:
     return (("" if point == DEFAULT_POINT else f"_{point}") + ("" if clamp == "disc" else f"_{clamp}")
-            + ("" if evaluator == "deployed" else f"_{evaluator}") + ("" if rng == "crand" else f"_{rng}rng"))
+            + ("" if evaluator == "deployed" else f"_{evaluator}") + ("" if rng == "crand" else f"_{rng}rng")
+            + ("_dump" if dump else ""))
 
 
 def binary(w: int, half: bool = False, point: str = DEFAULT_POINT, clamp: str = "disc",
-           evaluator: str = "deployed", rng: str = "crand") -> Path:
-    return BUILD / f"validate_{'half' if half else 'float'}_px4cl_W{w}_maxiter40_n_S10{_tag(point, clamp, evaluator, rng)}"
+           evaluator: str = "deployed", rng: str = "crand", dump: bool = False) -> Path:
+    return BUILD / f"validate_{'half' if half else 'float'}_px4cl_W{w}_maxiter40_n_S10{_tag(point, clamp, evaluator, rng, dump)}"
 
 
 def model_header(point: str, clamp: str) -> bytes:
@@ -178,13 +236,13 @@ def patch_header(text: str, d: dict) -> str:
 
 
 def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: str = DEFAULT_POINT,
-          clamp: str = "disc", evaluator: str = "deployed", rng: str = "crand") -> Path:
+          clamp: str = "disc", evaluator: str = "deployed", rng: str = "crand", dump: bool = False) -> Path:
     if clamp not in CLAMPS or evaluator not in EVALUATORS or rng not in RNGS:
         raise ValueError(f"clamp {clamp!r} / evaluator {evaluator!r} / rng {rng!r}")
-    if rng == "hw" and evaluator != "deployed":
-        raise ValueError("rng hw is built with the deployed evaluator only")
+    if (rng == "hw" or dump) and evaluator != "deployed":
+        raise ValueError("rng hw / dump are built with the deployed evaluator only")
     BUILD.mkdir(parents=True, exist_ok=True)
-    tag = _tag(point, clamp, evaluator, rng)
+    tag = _tag(point, clamp, evaluator, rng, dump)
     if evaluator == "engine":
         _, inc = engine_headers(BUILD / f"engine_px4cl{'_half' if half else ''}_n_S{n_s}_maxiter{maxiter}{tag}",
                                 point, clamp, n_s, maxiter)
@@ -194,6 +252,8 @@ def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: s
         shutil.copytree(SRC / "include", inc)
         (inc / "models/hls_px4cl.hpp").write_bytes(model_header(point, clamp))
         _set_sizes(inc / "config.hpp", n_s, maxiter)
+        if w in O2_SETS:
+            (inc / "config.hpp").write_bytes(o2_config((inc / "config.hpp").read_bytes()))
         if rng == "hw":
             hp = inc / "hls_pseudorand.hpp"
             text = hp.read_bytes().decode().replace("\r\n", "\n")
@@ -208,12 +268,15 @@ def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: s
         flags = ["-DHW_ARITH_CSIM", "-DUSE_FAST_SIN_COS", "-DHW_MODEL_HALF_CSIM"]
         fpo = XILINX / "lnx64/tools/fpo_v7_1"
         libs = [f"-L{fpo}", "-lIp_floating_point_v7_1_bitacc_cmodel", "-Wl,--disable-new-dtags", f"-Wl,-rpath,{fpo}"]
-    out = binary(w, half, point, clamp, evaluator, rng)
+    out = binary(w, half, point, clamp, evaluator, rng, dump)
     sources = [SRC / "src" / f for f in ("main_hls_validate.cpp", "hls_pso.cpp", "aux_functions.cpp",
                                           "hls_nonlinear_solver.cpp")]
     base = ["g++", "-std=c++11", "-O0", "-w", "-D__VITIS__", "-DPSO_CONFIG", "-DPX4CL_CONFIG", f"-DPX4CL_W={w}",
             "-DPROTO_II=8", f"-I{inc}", f"-I{inc / 'models'}", f"-I{XILINX / 'Vitis/include'}", *flags,
             *(["-DSYNTH_RAND"] if rng == "hw" else [])]
+    if dump:
+        sources[1] = dump_source(inc)
+        base.append("-DPX4CL_DUMP_FITNESS")
     if evaluator == "deployed":
         subprocess.run([*base, "-o", str(out), *map(str, sources), *libs], check=True)
         return out
@@ -250,6 +313,7 @@ def main(argv=None) -> int:
     ap.add_argument("--clamp", default="disc", choices=CLAMPS)
     ap.add_argument("--evaluator", default="deployed", choices=EVALUATORS)
     ap.add_argument("--rng", default="crand", choices=RNGS, help="G2: hw = the PL generator (SYNTH_RAND, GRNG_SKIP)")
+    ap.add_argument("--dump", action="store_true", help="G3b: per-iteration global best on stderr (patched copy)")
     ap.add_argument("--engine-headers", metavar="OUT", default=None,
                     help="only write the board engine's header sets (cfg/, eval/) under OUT (clamp axis, 10 x 40)")
     a = ap.parse_args(argv)
@@ -258,7 +322,7 @@ def main(argv=None) -> int:
             print(d)
         return 0
     for w in a.w:
-        print(build(w, half=a.half, point=a.point, clamp=a.clamp, evaluator=a.evaluator, rng=a.rng))
+        print(build(w, half=a.half, point=a.point, clamp=a.clamp, evaluator=a.evaluator, rng=a.rng, dump=a.dump))
     return 0
 
 

@@ -1,0 +1,22 @@
+# Option 2 tuning (2026-12-05): T0-T5 = PX4CL_W 7-12 (build_px4cl.O2_SETS), R1, seeds 111-113, 18 runs.
+# T4 (R = 1 LSB) replaced by T4' (Q 3, Qf 30, 8 deg box) at the user's request before any tuning run.
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 (binaries: build_px4cl.py --w 7..12 --point x500_est_h0).
+# STAGE TAG MODE REF SEED LEAD_S [WEIGHTS]
+o2 tune_T0_R1_seed111 px4cl R1 111 0.0 7
+o2 tune_T1_R1_seed111 px4cl R1 111 0.0 8
+o2 tune_T2_R1_seed111 px4cl R1 111 0.0 9
+o2 tune_T3_R1_seed111 px4cl R1 111 0.0 10
+o2 tune_T4p_R1_seed111 px4cl R1 111 0.0 11
+o2 tune_T5_R1_seed111 px4cl R1 111 0.0 12
+o2 tune_T0_R1_seed112 px4cl R1 112 0.0 7
+o2 tune_T1_R1_seed112 px4cl R1 112 0.0 8
+o2 tune_T2_R1_seed112 px4cl R1 112 0.0 9
+o2 tune_T3_R1_seed112 px4cl R1 112 0.0 10
+o2 tune_T4p_R1_seed112 px4cl R1 112 0.0 11
+o2 tune_T5_R1_seed112 px4cl R1 112 0.0 12
+o2 tune_T0_R1_seed113 px4cl R1 113 0.0 7
+o2 tune_T1_R1_seed113 px4cl R1 113 0.0 8
+o2 tune_T2_R1_seed113 px4cl R1 113 0.0 9
+o2 tune_T3_R1_seed113 px4cl R1 113 0.0 10
+o2 tune_T4p_R1_seed113 px4cl R1 113 0.0 11
+o2 tune_T5_R1_seed113 px4cl R1 113 0.0 12

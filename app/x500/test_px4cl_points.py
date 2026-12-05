@@ -142,3 +142,48 @@ def test_engine_headers_differ_from_source_only_where_intended(tmp_path):
     assert not re.search(rb"(?m)^[ \t]*#pragma HLS", pipe) and b"volatile" not in pipe and pipe.count(b">void __model_pipe(") == 1
     assert b"HLS_PX4CL_PIPE_HPP" in pipe and b"a_axis_max" in pipe
     assert not any(b"volatile " in f.read_bytes() for f in ev.rglob("*.hpp"))
+
+
+# ---- option 2 weight sets (PX4CL_W 7-12, 2026-12-05) ----
+
+def _preprocess(cfg_text: bytes, w: int, tmp_path) -> str:
+    import subprocess
+    d = tmp_path / f"w{w}"
+    d.mkdir(exist_ok=True)
+    (d / "config.hpp").write_bytes(cfg_text)
+    src = d / "t.cpp"
+    src.write_text("#define PSO_CONFIG\n#define PX4CL_CONFIG\ntypedef float _hw_top_real;\n"
+                   "#include \"config.hpp\"\n")
+    out = subprocess.run(["g++", "-E", "-P", f"-DPX4CL_W={w}", f"-I{d}", str(src)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-2000:]
+    return out.stdout
+
+
+def _cfg_block(pp: str) -> str:
+    i = pp.index("_u_max[] =")
+    return pp[i:i + 4000]
+
+
+def test_o2_sets_leave_w1_to_w6_identical_after_preprocessing(tmp_path):
+    import build_px4cl as BP
+    src = (BP.SRC / "include/config.hpp").read_bytes()
+    patched = BP.o2_config(src)
+    assert patched != src and patched.count(b"\r\n") > src.count(b"\r\n")          # CRLF kept
+    for w in range(1, 7):
+        a, b = _preprocess(src, w, tmp_path), _preprocess(patched, w, tmp_path)
+        assert a.replace("1.2233", "X") == b.replace("1.2233", "X")                 # only the box token's spelling
+        assert a == b.replace("PX4CL_AXY_BOX", "1.2233")
+
+
+def test_o2_sets_carry_the_preregistered_weights_and_box(tmp_path):
+    import re
+    import build_px4cl as BP
+    patched = BP.o2_config((BP.SRC / "include/config.hpp").read_bytes())
+    for w, (name, q, qf, r, box) in BP.O2_SETS.items():
+        pp = _cfg_block(_preprocess(patched, w, tmp_path))
+        nums = lambda key: [float(v) for v in re.search(key + r"\[\] =\s*\{([^}]*)\}", pp).group(1).split(",")]  # noqa: E731
+        assert nums("_Q")[:3] == list(q) and nums("_Qf")[:3] == list(qf) and nums("_R") == [r] * 3, name
+        up = re.search(r"_state_upper_limits\[[^\]]*\] =\s*\{([^}]*)\}", pp).group(1).replace(" ", "").split(",")
+        lo = re.search(r"_state_lower_limits\[[^\]]*\] =\s*\{([^}]*)\}", pp).group(1).replace(" ", "").split(",")
+        assert [float(v) for v in up[6:8]] == [box, box] and [float(v) for v in lo[6:8]] == [-box, -box], name
+    assert BP.O2_SETS[11][0] == "T4'" and BP.O2_SETS[11][1] == (3, 3, 3) and BP.O2_SETS[11][3] == 0.0
