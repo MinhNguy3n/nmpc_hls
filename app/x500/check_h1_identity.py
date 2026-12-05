@@ -43,10 +43,11 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pair", required=True, choices=PAIRS)
     ap.add_argument("--n", type=int, default=None, help="records to check (0: all; default: all, engine_half 100)")
+    ap.add_argument("--w", type=int, default=3, help="PX4CL_W (W8 board rebuild, 2026-12-05: --w 8)")
     a = ap.parse_args(argv)
     if a.n is None:
         a.n = 100 if a.pair == "engine_half" else 0
-    disc, axis = (BP.binary(3, **kw) for kw in PAIRS[a.pair])
+    disc, axis = (BP.binary(a.w, **kw) for kw in PAIRS[a.pair])
     for b in (disc, axis):
         if not b.exists():
             raise SystemExit(f"missing {b}")
@@ -65,7 +66,8 @@ def main(argv=None) -> int:
     res = {"label": "bench (offline C models); inputs: H0 SIL solver records (SITL, x500_est)", "pair": a.pair,
            "binaries": [str(disc), str(axis)], "n": len(recs), "n_different": len(diff), "max_abs_du": worst_u,
            "max_abs_dJ": worst_j, "identical": not diff, "different": diff[:50], "wall_s": time.time() - t0}
-    (AP.LOGS / f"h1_identity_{a.pair}.json").write_text(json.dumps(res, indent=1))
+    res["w"] = a.w
+    (AP.LOGS / f"h1_identity_{a.pair}{'' if a.w == 3 else f'_w{a.w}'}.json").write_text(json.dumps(res, indent=1))
     print(json.dumps({k: v for k, v in res.items() if k != "different"}, indent=1))
     return 0
 

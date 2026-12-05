@@ -21,6 +21,10 @@ those of float-vs-float; otherwise "not within PSO noise", with the numbers.
 --h1 (2026-12-04, X500 HIL H1): the same rule on the board's configuration: inputs from the 10 H0 SIL runs
 (h0_sil_w3_*), model point x500_est_h0, the hardware clamp (build_px4cl.py --clamp axis) in both binaries; output
 h1_arith_check_px4cl.json. Build first: build_px4cl.py --w 3 --point x500_est_h0 --clamp axis [--half].
+
+--w8 (2026-12-05, N1 W8 bench): the same three solves per record as the reference for the W8 board bench
+(h2_bench_replay.py --w8): 100 records (RNG seed 2026) from C3's 10 (c) evaluation runs (c_eval_C3_*), W8,
+x500_est_h0, the axis clamp; output w8_arith_check_px4cl.json.
 """
 
 from __future__ import annotations
@@ -73,17 +77,23 @@ def main(argv=None) -> int:
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--out", default=None)
     ap.add_argument("--h1", action="store_true", help="H0 records, point x500_est_h0, the hardware (axis) clamp")
+    ap.add_argument("--w8", action="store_true",
+                    help="N1 W8 bench reference: C3's (c) evaluation records, W8, x500_est_h0, the axis clamp")
     a = ap.parse_args(argv)
-    if a.h1:
+    w = 8 if a.w8 else W
+    if a.w8:
+        M.use_point("x500_est_h0")
+        kw, pattern, out = {"point": "x500_est_h0", "clamp": "axis"}, "c_eval_C3_*", "w8_arith_check_px4cl.json"
+    elif a.h1:
         M.use_point("x500_est_h0")
         kw, pattern, out = {"point": "x500_est_h0", "clamp": "axis"}, "h0_sil_w3_*", "h1_arith_check_px4cl.json"
     else:
         kw, pattern, out = {}, "s5b_eval_*", "s6_arith_check_px4cl.json"
     a.out = a.out or str(LOGS / out)
-    half, flt = BP.binary(W, half=True, **kw), BP.binary(W, **kw)
+    half, flt = BP.binary(w, half=True, **kw), BP.binary(w, **kw)
     for b in (half, flt):
         if not b.exists():
-            raise SystemExit(f"missing {b}: build it first (build_px4cl.py --w 3 [--half] ...)")
+            raise SystemExit(f"missing {b}: build it first (build_px4cl.py --w {w} [--half] ...)")
     samples = sample_inputs(a.n, pattern=pattern)
     recs, t0 = [], time.time()
     for i, s in enumerate(samples):
@@ -107,8 +117,10 @@ def main(argv=None) -> int:
               flush=True)
     st = {m: stats(recs, m) for m in ("cost", "sp")}
     label = ("bench (offline C models); inputs from the H0 SIL records (SITL, x500_est); PX4CL point x500_est_h0, "
-             "per-axis clamp" if a.h1 else A5.LABEL + "; PX4CL arithmetic check (offline)")
-    res = {"label": label, "n": len(recs), "weights": W, "binaries": [str(half), str(flt)], "inputs": pattern,
+             "per-axis clamp" if a.h1 else
+             "bench (offline C models); inputs from C3's (c) evaluation records (SITL, x500_est, W8 + ref start); "
+             "PX4CL point x500_est_h0, W8, per-axis clamp" if a.w8 else A5.LABEL + "; PX4CL arithmetic check (offline)")
+    res = {"label": label, "n": len(recs), "weights": w, "binaries": [str(half), str(flt)], "inputs": pattern,
            "rule": "for both metrics (cost, first-stage v_sp): median and p90 of half-vs-float <= those of float-vs-float",
            "stats": st, "within_pso_noise": all(v["pass"] for v in st.values()),
            "diagnostic_p25": stats(recs, "p25"), "wall_s": time.time() - t0, "records": recs}

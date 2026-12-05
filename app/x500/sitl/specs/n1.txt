@@ -1,0 +1,68 @@
+# N1 (2026-12-05): C3 (W8 + --ref-start, node state) / C3N (the same + --state-est n2b) / fresh B1,
+# seeds 6-15 x R1/R2, interleaved by seed with the arm order rotating; plus B1 anchors on seed 1 (R1, R2).
+# State estimator for C3N, chosen by N2's fixed rule before any N1 run (n2_latency.json): N2b, constant
+# L_PX4 = 0.01 s (state_est.py); never refitted on N1's runs.
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 (binary W8: build_px4cl.py --w 8 --point x500_est_h0).
+# STAGE TAG MODE REF SEED LEAD_S [WEIGHTS REFSTART STATEEST]
+n1 b1anchor_R1_seed1 b1 R1 1 0.0
+n1 b1anchor_R2_seed1 b1 R2 1 0.0
+n1 c3_R1_seed6 px4cl R1 6 0.0 8 1 node
+n1 c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b
+n1 b1_R1_seed6 b1 R1 6 0.0
+n1 c3n_R2_seed6 px4cl R2 6 0.0 8 1 n2b
+n1 b1_R2_seed6 b1 R2 6 0.0
+n1 c3_R2_seed6 px4cl R2 6 0.0 8 1 node
+n1 b1_R1_seed7 b1 R1 7 0.0
+n1 c3_R1_seed7 px4cl R1 7 0.0 8 1 node
+n1 c3n_R1_seed7 px4cl R1 7 0.0 8 1 n2b
+n1 c3_R2_seed7 px4cl R2 7 0.0 8 1 node
+n1 c3n_R2_seed7 px4cl R2 7 0.0 8 1 n2b
+n1 b1_R2_seed7 b1 R2 7 0.0
+n1 c3n_R1_seed8 px4cl R1 8 0.0 8 1 n2b
+n1 b1_R1_seed8 b1 R1 8 0.0
+n1 c3_R1_seed8 px4cl R1 8 0.0 8 1 node
+n1 b1_R2_seed8 b1 R2 8 0.0
+n1 c3_R2_seed8 px4cl R2 8 0.0 8 1 node
+n1 c3n_R2_seed8 px4cl R2 8 0.0 8 1 n2b
+n1 c3_R1_seed9 px4cl R1 9 0.0 8 1 node
+n1 c3n_R1_seed9 px4cl R1 9 0.0 8 1 n2b
+n1 b1_R1_seed9 b1 R1 9 0.0
+n1 c3n_R2_seed9 px4cl R2 9 0.0 8 1 n2b
+n1 b1_R2_seed9 b1 R2 9 0.0
+n1 c3_R2_seed9 px4cl R2 9 0.0 8 1 node
+n1 b1_R1_seed10 b1 R1 10 0.0
+n1 c3_R1_seed10 px4cl R1 10 0.0 8 1 node
+n1 c3n_R1_seed10 px4cl R1 10 0.0 8 1 n2b
+n1 c3_R2_seed10 px4cl R2 10 0.0 8 1 node
+n1 c3n_R2_seed10 px4cl R2 10 0.0 8 1 n2b
+n1 b1_R2_seed10 b1 R2 10 0.0
+n1 c3n_R1_seed11 px4cl R1 11 0.0 8 1 n2b
+n1 b1_R1_seed11 b1 R1 11 0.0
+n1 c3_R1_seed11 px4cl R1 11 0.0 8 1 node
+n1 b1_R2_seed11 b1 R2 11 0.0
+n1 c3_R2_seed11 px4cl R2 11 0.0 8 1 node
+n1 c3n_R2_seed11 px4cl R2 11 0.0 8 1 n2b
+n1 c3_R1_seed12 px4cl R1 12 0.0 8 1 node
+n1 c3n_R1_seed12 px4cl R1 12 0.0 8 1 n2b
+n1 b1_R1_seed12 b1 R1 12 0.0
+n1 c3n_R2_seed12 px4cl R2 12 0.0 8 1 n2b
+n1 b1_R2_seed12 b1 R2 12 0.0
+n1 c3_R2_seed12 px4cl R2 12 0.0 8 1 node
+n1 b1_R1_seed13 b1 R1 13 0.0
+n1 c3_R1_seed13 px4cl R1 13 0.0 8 1 node
+n1 c3n_R1_seed13 px4cl R1 13 0.0 8 1 n2b
+n1 c3_R2_seed13 px4cl R2 13 0.0 8 1 node
+n1 c3n_R2_seed13 px4cl R2 13 0.0 8 1 n2b
+n1 b1_R2_seed13 b1 R2 13 0.0
+n1 c3n_R1_seed14 px4cl R1 14 0.0 8 1 n2b
+n1 b1_R1_seed14 b1 R1 14 0.0
+n1 c3_R1_seed14 px4cl R1 14 0.0 8 1 node
+n1 b1_R2_seed14 b1 R2 14 0.0
+n1 c3_R2_seed14 px4cl R2 14 0.0 8 1 node
+n1 c3n_R2_seed14 px4cl R2 14 0.0 8 1 n2b
+n1 c3_R1_seed15 px4cl R1 15 0.0 8 1 node
+n1 c3n_R1_seed15 px4cl R1 15 0.0 8 1 n2b
+n1 b1_R1_seed15 b1 R1 15 0.0
+n1 c3n_R2_seed15 px4cl R2 15 0.0 8 1 n2b
+n1 b1_R2_seed15 b1 R2 15 0.0
+n1 c3_R2_seed15 px4cl R2 15 0.0 8 1 node

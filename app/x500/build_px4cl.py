@@ -155,7 +155,8 @@ def _set_sizes(cfg: Path, n_s: int, maxiter: int) -> None:
     cfg.write_bytes(text)
 
 
-def engine_headers(out: Path, point: str, clamp: str = "axis", n_s: int = 10, maxiter: int = 40) -> tuple[Path, Path]:
+def engine_headers(out: Path, point: str, clamp: str = "axis", n_s: int = 10, maxiter: int = 40,
+                   w: int | None = None) -> tuple[Path, Path]:
     """The board engine's two header sets under `out` (as proto_arc/build_engine_overlay.sh + gen_headers.sh make them
     for the sniffbot): cfg/include = source/include with the model point, the clamp, _n_S and _maxiter (the four
     deployed IPs); eval/include = the same with `volatile` removed and models/model_pipe.hpp, the model renamed
@@ -165,6 +166,8 @@ def engine_headers(out: Path, point: str, clamp: str = "axis", n_s: int = 10, ma
     shutil.copytree(SRC / "include", cfg)
     (cfg / "models/hls_px4cl.hpp").write_bytes(model_header(point, clamp))
     _set_sizes(cfg / "config.hpp", n_s, maxiter)
+    if w in O2_SETS:                     # W8 board rebuild (2026-12-05): the option 2 / (c) sets, as in the C-model copy
+        (cfg / "config.hpp").write_bytes(o2_config((cfg / "config.hpp").read_bytes()))
     shutil.copytree(cfg, ev)
     for f in ev.rglob("*.hpp"):
         f.write_bytes(re.sub(rb"\bvolatile ", b"", f.read_bytes()))
@@ -255,8 +258,8 @@ def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: s
     BUILD.mkdir(parents=True, exist_ok=True)
     tag = _tag(point, clamp, evaluator, rng, dump)
     if evaluator == "engine":
-        _, inc = engine_headers(BUILD / f"engine_px4cl{'_half' if half else ''}_n_S{n_s}_maxiter{maxiter}{tag}",
-                                point, clamp, n_s, maxiter)
+        _, inc = engine_headers(BUILD / f"engine_px4cl{'_half' if half else ''}_W{w}_n_S{n_s}_maxiter{maxiter}{tag}",
+                                point, clamp, n_s, maxiter, w)
     else:
         inc = BUILD / f"include_px4cl{'_half' if half else ''}_n_S{n_s}_maxiter{maxiter}{tag}"
         shutil.rmtree(inc, ignore_errors=True)
@@ -329,7 +332,8 @@ def main(argv=None) -> int:
                     help="only write the board engine's header sets (cfg/, eval/) under OUT (clamp axis, 10 x 40)")
     a = ap.parse_args(argv)
     if a.engine_headers:
-        for d in engine_headers(Path(a.engine_headers).resolve(), a.point, "axis"):
+        w = a.w[0] if len(a.w) == 1 else None          # a single --w selects that set's config patch (W >= 7)
+        for d in engine_headers(Path(a.engine_headers).resolve(), a.point, "axis", w=w):
             print(d)
         return 0
     for w in a.w:

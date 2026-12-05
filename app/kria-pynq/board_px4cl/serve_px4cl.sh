@@ -6,7 +6,8 @@
 # t_hw_us); console: ~/x500_hil/logs/serve_<time>.txt.
 set -uo pipefail
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-OV=${OV:-$D/overlay-px4cl}
+ARG=${1:-overlay-px4cl}            # the overlay prep_px4cl.sh programmed (W8: overlay-px4cl-w8)
+case "$ARG" in /*) OV=$ARG ;; *) OV=$D/$ARG ;; esac
 BIND=${BIND:-10.42.0.29}
 PORT=${PORT:-5760}
 mkdir -p "$D/logs"

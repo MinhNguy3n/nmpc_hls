@@ -59,6 +59,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import charged_delay as CD  # noqa: E402
+import state_est as SE  # noqa: E402
 import hil_link as HL  # noqa: E402
 import planner as PL  # noqa: E402
 import planner_cl as PC  # noqa: E402
@@ -257,6 +258,10 @@ def run(a) -> int:
                                      self.on_land, q)
             self.create_subscription(FailsafeFlags, t("/fmu/out/failsafe_flags", FailsafeFlags), self.on_fs, q)
             self.create_subscription(PoseStamped, "/x500/mocap_pose", self.on_mocap, 50)
+            if cl and a.state_est == "n2b":
+                from px4_msgs.msg import VehicleLocalPosition
+                self.create_subscription(VehicleLocalPosition, t("/fmu/out/vehicle_local_position", VehicleLocalPosition),
+                                         self.on_lpos, q)
             self.create_subscription(Odometry, a.gt_topic, self.on_gt, qos_profile_sensor_data)
             self.pub_ocm = self.create_publisher(OffboardControlMode, t("/fmu/in/offboard_control_mode", OffboardControlMode), q)
             self.pub_sp = self.create_publisher(TrajectorySetpoint, t("/fmu/in/trajectory_setpoint", TrajectorySetpoint), q)
@@ -316,6 +321,8 @@ def run(a) -> int:
                 self.worker.start()
                 self.create_timer(TS, self.tick)
             self.vhist = []                         # (PX4 sample time, ENU velocity): causal acceleration estimate
+            self.phist, self.acc_buf = [], []       # N1 --state-est n2b: (t, p, v) odometry; (t, a ENU) from PX4's estimate
+            self.n2b_used = self.n2b_fallback = 0
             self.last_sp = (p_start.copy(), np.zeros(3))
             self.create_timer(1.0 / STREAM_HZ, self.stream)
 
@@ -331,8 +338,48 @@ def run(a) -> int:
                 self.vhist.append((s.t_sample_us * 1e-6, s.x[6:9].copy()))
                 if len(self.vhist) > 40:
                     self.vhist = self.vhist[-40:]
+                if a.state_est == "n2b":
+                    self.phist.append((s.t_sample_us * 1e-6, s.x[0:3].copy(), s.x[6:9].copy()))
+                    if len(self.phist) > 100:
+                        self.phist = self.phist[-100:]
             self.logs["odom"].append([self.t_odom_recv, time.monotonic(), m.timestamp * 1e-6, m.timestamp_sample * 1e-6,
                                       float(s.valid), *s.x])
+
+        def on_lpos(self, m):
+            """N1 --state-est n2b: PX4's own acceleration estimate (NED -> ENU), stamped with its sample time."""
+            self.acc_buf.append((m.timestamp_sample * 1e-6, B.T @ np.array([m.ax, m.ay, m.az], float)))
+            if len(self.acc_buf) > 100:
+                self.acc_buf = self.acc_buf[-100:]
+
+        def n2b_x_pred(self, t_meas, t_apply, psp):
+            """N1: the N2b starting state (state_est.n2b_state) from the buffers; setpoints = the ones sent (stream log)
+            and, after the last one, the 50 Hz samples the stream will send from the plans in force. None if a buffer
+            is not ready (then the node's own estimate is used and counted)."""
+            if len(self.phist) < 2 or len(self.acc_buf) < 2 or len(self.logs["stream"]) < 2:
+                return None
+            st = self.logs["stream"][-40:]
+            ts_ = [r[0] for r in st]
+            ps_ = [np.asarray(r[4:7], float) for r in st]
+            vs_ = [np.nan_to_num(np.asarray(r[7:10], float)) for r in st]
+            with self.lock:
+                plans = {kk: v for kk, v in self.plans.items()}
+                expected = dict(self.expected)
+            tf = ts_[-1] + 1.0 / STREAM_HZ
+            while tf <= t_apply + 1e-9:
+                ok = [kk for kk, (pl, se) in plans.items() if expected.get(kk, 1e9) <= tf and se <= expected[kk] + 1e-9]
+                if ok:
+                    p_sp, v_sp = plans[max(ok)][0].setpoint(tf)[0:2]
+                else:
+                    p_sp, v_sp = ps_[-1], vs_[-1]
+                ts_.append(tf)
+                ps_.append(np.asarray(p_sp, float))
+                vs_.append(np.asarray(v_sp, float))
+                tf += 1.0 / STREAM_HZ
+            ot = np.array([r[0] for r in self.phist])
+            at_ = np.array([r[0] for r in self.acc_buf])
+            xs = SE.n2b_state(t_meas, t_apply, ot, np.array([r[1] for r in self.phist]), np.array([r[2] for r in self.phist]),
+                              at_, np.array([r[1] for r in self.acc_buf]), SE.sp_from_log(ts_, ps_, vs_))
+            return np.concatenate([xs[0:9], psp])
 
         def on_status(self, m):
             if self.status is None or m.nav_state != self.status.nav_state or m.arming_state != self.status.arming_state:
@@ -432,6 +479,13 @@ def run(a) -> int:
                 x_meas = np.concatenate([self.state.x[0:3], self.state.x[6:9], [acc[0], acc[1], 0.0], psp])
                 x_pred = np.concatenate([x_meas[0:3] + x_meas[3:6] * dt, x_meas[3:6] + x_meas[6:9] * dt,
                                          x_meas[6:9], psp])
+                if a.state_est == "n2b":              # N1: the N2b estimate replaces p, v, a (p_sp unchanged)
+                    xn = self.n2b_x_pred(t_meas, t_apply, psp)
+                    if xn is None:
+                        self.n2b_fallback += 1
+                    else:
+                        x_pred = xn
+                        self.n2b_used += 1
                 xref = np.zeros((PC.NH, 12))
                 for i in range(PC.NH):
                     xref[i, 0:3] = REF.ref_at(a.ref, t_apply - self.active_t0 + (i + 1) * TS, a.yaw_mode).p
@@ -690,7 +744,9 @@ def run(a) -> int:
                 "solver": (f"board {a.remote}" if node.hil else a.solver) if nmpc else None,
                 "weights": a.weights if cl else None,
                 "nu": PLM.NU if cl else 4, "charge_mode": a.charge_mode if nmpc else None,
-                "lead": a.lead, "stall": [a.stall_at, a.stall_s], "ref_start": bool(a.ref_start), "start": [*p_start, yaw_start], "active_s": active_s,
+                "lead": a.lead, "stall": [a.stall_at, a.stall_s], "ref_start": bool(a.ref_start),
+                "state_est": a.state_est if cl else None, "state_est_L_px4_s": SE.L_PX4 if cl and a.state_est == "n2b" else None,
+                "state_est_ticks": {"n2b": node.n2b_used, "fallback": node.n2b_fallback} if cl and a.state_est == "n2b" else None, "start": [*p_start, yaw_start], "active_s": active_s,
                 "result": node.result, "supervisor": {"failed": node.sup.failed, "reasons": node.sup.reasons,
                                                       "counts": node.sup.counts,
                                                       "min_fence_margin": node.sup.min_fence_margin,
@@ -759,6 +815,9 @@ def main(argv=None) -> int:
     ap.add_argument("--gt-topic", default="/model/x500_sniff_mocap_0/odometry_gt")
     ap.add_argument("--wall-limit", type=float, default=900.0)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--state-est", default="node", choices=("node", "n2b"),
+                    help="N1, px4cl mode: the solver's starting state: node (80 ms difference, held; default) or n2b "
+                         "(state_est.n2b_state: PX4's ax/ay, L_PX4 10 ms, model propagation with the sent setpoints)")
     ap.add_argument("--ref-start", action="store_true",
                     help="(c) C3/C4, px4cl mode: u_curr of the first solve = the reference's start velocity (default: 0)")
     ap.add_argument("--remote", default=None, help="HIL (px4cl mode): HOST:PORT of px4cl_server.py on the KV260")
@@ -770,6 +829,8 @@ def main(argv=None) -> int:
         ap.error("--remote needs --mode px4cl")
     if a.ref_start and a.mode != "px4cl":
         ap.error("--ref-start needs --mode px4cl")
+    if a.state_est != "node" and a.mode != "px4cl":
+        ap.error("--state-est needs --mode px4cl")
     Path(a.out).mkdir(parents=True, exist_ok=True)
     return run(a)
 

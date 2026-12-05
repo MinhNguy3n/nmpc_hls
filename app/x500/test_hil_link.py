@@ -62,6 +62,20 @@ def test_echo_round_trip_and_timing():
     rs.close()
 
 
+class FakeOverlay(SRV.Echo):
+    name = "overlay"
+    model_name = "px4cl_x500_est_h0_W8_axis"
+
+
+def test_the_client_reads_the_overlay_model_name_and_older_servers_give_a_question_mark():
+    rs = HL.RemoteSolver("127.0.0.1", start_server(FakeOverlay()), seed=1, timeout_s=1.0)
+    assert (rs.backend, rs.model) == ("overlay", "px4cl_x500_est_h0_W8_axis")
+    rs.close()
+    rs = HL.RemoteSolver("127.0.0.1", start_server(SRV.Echo()), seed=1, timeout_s=1.0)
+    assert rs.model == "?"                         # no model= token: the W8 bench and hil_rtt --expect-model refuse
+    rs.close()
+
+
 class Slow(SRV.Echo):
     name = "slow"
 

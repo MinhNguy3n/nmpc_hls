@@ -11,3 +11,8 @@ g3a/src/
 g3a/include/
 g3a/run_ip*/
 g3a/run_g3a.log
+gen_w*/
+ip_repo_w*/
+hls_build_w*/
+w8_hls.log
+cosim/run_w8.log

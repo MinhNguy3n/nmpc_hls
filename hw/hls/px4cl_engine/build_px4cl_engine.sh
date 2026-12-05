@@ -17,6 +17,9 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 S="${S:-10}"; K="${K:-40}"; II="${II:-8}"; W="${W:-3}"; POINT="${POINT:-x500_est_h0}"; NAME="${NAME:-px4cl_10x40}"
+# Per-build folders (W8 rebuild, 2026-12-05): the W3 build keeps gen/, ip_repo/, hls_build/; other W get their own.
+SUF=$([ "$W" = 3 ] && echo "" || echo "_w$W")
+GEN="${GEN:-$here/gen$SUF}"; IPR="${IPR:-$here/ip_repo$SUF}"; WORK="${WORK:-$here/hls_build$SUF}"
 STAGE="${1:-all}"
 ref="$repo/../arc-shared-rollout/hw/build/slurm_engine_3x24"
 bundle="$repo/hw/build/slurm_$NAME"
@@ -31,17 +34,17 @@ busy() {
 
 stage_headers() {
     [ "$S" = 10 ] && [ "$K" = 40 ] || { echo "engine_headers writes 10 x 40 (the H0 SIL size)" >&2; exit 1; }
-    /usr/bin/python3 -s "$repo/app/x500/build_px4cl.py" --point "$POINT" --engine-headers "$here/gen"
+    /usr/bin/python3 -s "$repo/app/x500/build_px4cl.py" --w "$W" --point "$POINT" --engine-headers "$GEN"
 }
 
 stage_hls() {
     busy
-    [ -f "$here/gen/eval/include/models/model_pipe.hpp" ] || { echo "run the headers stage first" >&2; exit 1; }
-    local ipr="$here/ip_repo" work="$here/hls_build"
+    [ -f "$GEN/eval/include/models/model_pipe.hpp" ] || { echo "run the headers stage first" >&2; exit 1; }
+    local ipr="$IPR" work="$WORK"
     rm -rf "$ipr" "$work"; mkdir -p "$ipr" "$work"
     log "HLS: five PX4CL IPs, ${S}x${K}, W$W, point $POINT, evaluator II $II -> $ipr"
     set +u; source /tools/Xilinx/2025.2/Vitis/settings64.sh >/dev/null 2>&1; set -u
-    ( cd "$work" && ENGINE_CFG_INC="$here/gen/cfg/include" ENGINE_EVAL_INC="$here/gen/eval/include" ENGINE_II="$II" \
+    ( cd "$work" && ENGINE_CFG_INC="$GEN/cfg/include" ENGINE_EVAL_INC="$GEN/eval/include" ENGINE_II="$II" \
         ENGINE_IP_REPO="$ipr" PX4CL_W="$W" vitis-run --mode hls --tcl "$here/hls_script_px4cl_ips.tcl" > "$work/hls.log" 2>&1 ) \
         || { echo "HLS failed, see $work/hls.log" >&2; exit 1; }
     for ip in "${IPS[@]}"; do
@@ -54,18 +57,18 @@ stage_hls() {
         echo "  $ip: latency $(grep -oE '<(Best|Worst)-caseLatency>[0-9]+' "$x" | head -2 | sed 's/.*>//' | paste -sd-) cycles," \
              "BRAM $(grep -oE '<BRAM_18K>[0-9]+' "$x" | head -1 | sed 's/.*>//') DSP $(grep -oE '<DSP>[0-9]+' "$x" | head -1 | sed 's/.*>//')" \
              "FF $(grep -oE '<FF>[0-9]+' "$x" | head -1 | sed 's/.*>//') LUT $(grep -oE '<LUT>[0-9]+' "$x" | head -1 | sed 's/.*>//')"
-    done | tee "$here/ip_repo/csynth_summary.txt"
+    done | tee "$IPR/csynth_summary.txt"
     log "HLS done"
 }
 
 stage_bundle() {
-    [ -s "$here/ip_repo/nmpc_solver_costF.zip" ] || { echo "run the hls stage first" >&2; exit 1; }
+    [ -s "$IPR/nmpc_solver_costF.zip" ] || { echo "run the hls stage first" >&2; exit 1; }
     ( cd "$ref" && sha256sum -c --quiet MANIFEST.sha256 ) || { echo "the reference bundle fails its own MANIFEST" >&2; exit 1; }
     rm -rf "$bundle"; mkdir -p "$bundle/hls/vitis_ip_repo"
     cp -r "$ref/build.tcl" "$ref/vivado_synth_pre.tcl" "$ref/hdl" "$ref/.fpgaignore" "$bundle/"
     cp -r "$ref/hls/vitis_ip_repo/pseudorand_stream" "$bundle/hls/vitis_ip_repo/"
     [ -f "$ref/hls/vitis_ip_repo/pseudorand_stream.zip" ] && cp "$ref/hls/vitis_ip_repo/pseudorand_stream.zip" "$bundle/hls/vitis_ip_repo/"
-    for ip in "${IPS[@]}"; do cp -r "$here/ip_repo/$ip" "$here/ip_repo/$ip.zip" "$bundle/hls/vitis_ip_repo/"; done
+    for ip in "${IPS[@]}"; do cp -r "$IPR/$ip" "$IPR/$ip.zip" "$bundle/hls/vitis_ip_repo/"; done
     cat > "$bundle/README.md" <<EOF
 # $NAME platform build, self-contained (Slurm station) — X500 HIL H1, $(date -I)
 

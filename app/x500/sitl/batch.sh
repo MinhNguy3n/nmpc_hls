@@ -1,8 +1,8 @@
 #!/bin/bash
 # Run arena sessions one after another (host side). SITL only.
 #   app/x500/sitl/batch.sh SPEC_FILE
-# SPEC_FILE: one run per line: STAGE TAG MODE REF SEED LEAD_S [WEIGHTS [REFSTART]]   (# comments allowed; REFSTART 1 =
-# arena_node --ref-start, (c) C3/C4, 2026-12-05)
+# SPEC_FILE: one run per line: STAGE TAG MODE REF SEED LEAD_S [WEIGHTS [REFSTART [STATEEST]]]   (# comments allowed;
+# REFSTART 1 = arena_node --ref-start, (c) C3/C4; STATEEST node|n2b = --state-est, N1; 2026-12-05)
 # MODEL (env, 2026-12-02): the arena model for every run of the batch; default x500_sniff_mocap (the mockup).
 # PX4CL_POINT (env, 2026-12-04): the PX4CL model point for px4cl runs; default mockup_s5a (S5b/S6).
 # REMOTE (env, 2026-12-05, H2): HOST:PORT of px4cl_server.py on the KV260; px4cl runs then solve on the board (HIL).
@@ -27,7 +27,7 @@ wait_clear() {
   done
 }
 
-grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHTS REFSTART; do
+grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHTS REFSTART STATEEST; do
   WEIGHTS=${WEIGHTS:-1}
   if ls -d "$LOGS/${STAGE}_${TAG}"_*/arena.json >/dev/null 2>&1; then
     echo "skip $STAGE $TAG (done)"; continue
@@ -35,7 +35,7 @@ grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHT
   for attempt in 1 2 3; do
     wait_clear
     echo "=== $(date +%H:%M:%S) $STAGE $TAG mode $MODE ref $REF seed $SEED lead $LEAD (attempt $attempt)"
-    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REF_START=${REFSTART:-0} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
+    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
       | grep -E "done:|exit code|already running|job is running|not found" | cut -c1-240
     if ls -d "$LOGS/${STAGE}_${TAG}"_*/arena.json >/dev/null 2>&1; then break; fi
     echo "    no arena.json: not started or aborted; retrying after the wait"

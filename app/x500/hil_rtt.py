@@ -51,12 +51,17 @@ def main(argv=None) -> int:
                     help="s; the client gives up on a reply after this (default 1 s, so the RTT tail past the "
                          "deadline is measured, not cut off)")
     ap.add_argument("--records", default=None, help="a px4cl run folder (default: the latest H0 SIL W3 R1 seed-1 run)")
+    ap.add_argument("--expect-model", default=None,
+                    help="refuse unless the server reports this model= (e.g. px4cl_x500_est_h0_W8_axis)")
     ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
     run = Path(a.records) if a.records else sorted(LOGS.glob("h0_sil_w3_R1_seed1_*"))[-1]
     recs = records(run)
     rs = HL.RemoteSolver(a.host, a.port, seed=1, timeout_s=a.timeout)
-    print(f"server backend {rs.backend}, config {rs.config}; {len(recs)} records from {run.name}; {a.n} solves at "
+    if a.expect_model and rs.model != a.expect_model:
+        rs.close()
+        raise SystemExit(f"the server reports model={rs.model}, not {a.expect_model}: nothing sent")
+    print(f"server backend {rs.backend}, model {rs.model}, config {rs.config}; {len(recs)} records from {run.name}; {a.n} solves at "
           f"{a.rate:g}/s", flush=True)
     t_next = time.monotonic()
     for i in range(a.n):
@@ -72,7 +77,7 @@ def main(argv=None) -> int:
             print(f"  {i + 1} solves, {rs.timeouts} timeouts", flush=True)
     rs.close()
     rtt, comp, hw = zip(*rs.timing) if rs.timing else ((), (), ())
-    res = {"label": f"bench, HIL link, server backend {rs.backend}", "host": a.host, "records": run.name, "n": a.n,
+    res = {"label": f"bench, HIL link, server backend {rs.backend}", "host": a.host, "model": rs.model, "records": run.name, "n": a.n,
            "rate_hz": a.rate, "deadline_ms": 1e3 * a.deadline, "timeout_ms": 1e3 * a.timeout, "timeouts": rs.timeouts,
            "rtt": stats(rtt), "server_compute": stats(comp), "pl_run": stats(hw),
            "missed_deadlines": int(np.sum(np.asarray(rtt) > a.deadline)) + rs.timeouts,

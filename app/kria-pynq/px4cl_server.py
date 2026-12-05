@@ -4,6 +4,7 @@ computes: it never talks to PX4, the Pixhawk or the drone.
 
 Protocol: exactly the C model's serve mode (main_hls_validate serve), over TCP, one client at a time.
   on connect   server -> "config n_S maxiter Nh Nu backend=<name>"
+                (overlay backend: also "rng=free-running model=<manifest model name>", e.g. px4cl_x500_est_h0_W8_axis)
   request      client -> one line: seed x[12] xref[25*12] u_curr[3] warm[25*3]   (seed > 0 reseeds; 0 = keep)
   reply        server -> "u <75 values>" / "Jrecomputed <J>" / "t_compute_us <board compute time>" / "end"
 The t_compute_us line is the only addition; clients that read up to "end" and pick "u" and "Jrecomputed" (as
@@ -103,6 +104,13 @@ class Overlay:
             self.ov.close()
             raise SystemExit(f"{overlay_dir}: manifest model {m} is not the PX4CL shape nx {NX}, nu {NU}, horizon {NH}")
         self.config = (sv["particles"], sv["iterations"], NH, NH)
+        try:                              # the manifest NmpcOverlay has just checked (its model dict keeps shapes only)
+            import json
+            from pathlib import Path
+            name = json.loads((Path(overlay_dir).expanduser() / "manifest.json").read_text())["model"]["name"]
+        except (OSError, KeyError, TypeError, ValueError):
+            name = "?"
+        self.model_name = str(name).replace(" ", "_") or "?"
         self.hw_timeout_s = float(hw_timeout_s)
         self.t_hw_s = float("nan")
 
@@ -137,7 +145,7 @@ def serve_connection(conn, backend, log, inject=None):
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     f = conn.makefile("rw", buffering=1, newline="\n")
     c = backend.config
-    extra = " rng=free-running" if backend.name == "overlay" else ""
+    extra = f" rng=free-running model={backend.model_name}" if backend.name == "overlay" else ""
     f.write(f"config {c[0]} {c[1]} {c[2]} {c[3]} backend={backend.name}{extra}\n")
     f.flush()
     n = 0

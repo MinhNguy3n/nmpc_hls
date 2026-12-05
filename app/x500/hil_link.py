@@ -34,6 +34,7 @@ class RemoteSolver:
             raise RuntimeError(f"no config line from {host}:{port}")
         self.config = [int(v) for v in cfg[1:5]]
         self.backend = next((c.split("=", 1)[1] for c in cfg[5:] if c.startswith("backend=")), "?")
+        self.model = next((c.split("=", 1)[1] for c in cfg[5:] if c.startswith("model=")), "?")
         if expect_config and tuple(self.config) != tuple(expect_config):
             self.close()
             raise RuntimeError(f"server reports {cfg}, expected {expect_config}")

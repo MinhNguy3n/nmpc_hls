@@ -12,11 +12,13 @@
 ############################################################
 set here [file normalize [file dirname [info script]]]
 set dut  [expr {[info exists ::env(EVAL_DUT)] ? $::env(EVAL_DUT) : "new"}]
-set inc  [expr {$dut eq "new" ? "$here/gen/eval/include" : "$here/gen/cfg/include"}]
+set gen  [expr {[info exists ::env(PX4CL_GEN)] ? [file normalize $::env(PX4CL_GEN)] : "$here/gen"}]
+set inc  [expr {$dut eq "new" ? "$gen/eval/include" : "$gen/cfg/include"}]
+set w    [expr {[info exists ::env(PX4CL_W)] ? $::env(PX4CL_W) : 3}]
 set src  [file normalize $here/../source/src]
 set rec  [expr {[info exists ::env(PX4CL_RECORDS)] ? [file normalize $::env(PX4CL_RECORDS)] : "$here/cosim/records.txt"}]
 set nrec [expr {[info exists ::env(PX4CL_NREC)] ? $::env(PX4CL_NREC) : 4}]
-set c_flags "-D__VITIS__ -DPSO_CONFIG -DUSE_FAST_SIN_COS -DPX4CL_CONFIG -DPX4CL_W=3 -DPROTO_II=8 -I${here} -I${inc} -I${inc}/models -std=c++11 -Wno-unknown-pragmas"
+set c_flags "-D__VITIS__ -DPSO_CONFIG -DUSE_FAST_SIN_COS -DPX4CL_CONFIG -DPX4CL_W=${w} -DPROTO_II=8 -I${here} -I${inc} -I${inc}/models -std=c++11 -Wno-unknown-pragmas"
 # The deployed set keeps `volatile`, which the C++ half emulation cannot assign: its C side runs the model in float
 # (as proto_arc/hls_eval.tcl, -DHW_ARITH_CSIM only) and only its RTL dump is used.
 set tb_flags "${c_flags} -DHW_ARITH_CSIM[expr {$dut eq "new" ? " -DHW_MODEL_HALF_CSIM" : ""}]"

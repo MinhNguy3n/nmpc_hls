@@ -222,3 +222,41 @@ def test_ref_start_flag_defaults_off_and_centres_the_first_window_on_the_referen
         A.main(["--mode", "px4cl", "--ref-start", "--out", str(tmp_path / "o")])
     finally:
         A.run = real_run
+
+
+def test_state_est_flag_defaults_to_the_node_estimate(tmp_path):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "sitl"))
+    import arena_node as A
+    seen = {}
+    real_run = A.run
+    A.run = lambda a: seen.setdefault("a", a) and 0
+    try:
+        A.main(["--mode", "px4cl", "--out", str(tmp_path / "o")])
+        assert seen["a"].state_est == "node"
+    finally:
+        A.run = real_run
+
+
+def test_n2b_state_reproduces_the_offline_n2_estimate_on_a_logged_run():
+    import pytest
+    import numpy as np
+    import analyze_s5b as A5
+    import d_model_error as D
+    import n2_latency as N2
+    import planner_cl as PC
+    import state_est as SE
+    rd = A5.A3.latest("o2_eval_T1_R1_seed1_*")
+    if rd is None or not (A5.LOGS / "s_vlp" / rd.name).exists():
+        pytest.skip("needs the option 2 T1 logs and their s_vlp extraction")
+    PC.use_point("x500_est_h0")
+    d = D.load(rd)
+    cases = N2.collect([(d, rd)])[100:120]
+    for c in cases:
+        cost = {v: [] for v in ("N2a", "N2b", "N2c")}
+        xs, _, _ = N2.starts(c, 0.095, SE.L_PX4, cost)
+        tsp, psp, vsp = D.setpoints(d, c["t_a"], back=0.4)
+        to, po, vo = c["odom"]
+        x = SE.n2b_state(c["t_m"], c["t_a"], to, po, vo, c["pa"][0], c["pa"][1], SE.sp_from_log(tsp, psp, vsp))
+        np.testing.assert_allclose(x, xs["N2b"], rtol=0, atol=1e-12)

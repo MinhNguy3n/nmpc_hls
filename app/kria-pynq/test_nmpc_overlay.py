@@ -311,7 +311,7 @@ def test_server_overlay_backend_speaks_the_serve_protocol(nmpc, tmp_path):
     x, xref, uc, warm = rng.uniform(-1, 1, 12), rng.uniform(-1, 1, 300), rng.uniform(-9, 9, 3), rng.uniform(-90, 90, 75)
     req = " ".join(repr(float(v)) for v in [7, *x, *xref, *uc, *warm])
     lines = _serve_once(be, req)
-    assert lines[0] == "config 10 40 25 25 backend=overlay rng=free-running"
+    assert lines[0] == "config 10 40 25 25 backend=overlay rng=free-running model=px4cl_x500_est_h0_W3_axis"
     rep = {ln.split()[0]: ln.split()[1:] for ln in lines[1:]}
     assert len(rep["u"]) == 75 and float(rep["Jrecomputed"][0]) == 1.0      # the fake's last fitness word (1 << 15)
     assert float(rep["t_hw_us"][0]) >= 0 and float(rep["t_compute_us"][0]) >= float(rep["t_hw_us"][0])
@@ -357,3 +357,45 @@ def test_server_binds_its_port_before_it_touches_the_overlay(monkeypatch):
                   "--port", str(busy.getsockname()[1])])
     busy.close()
     assert made == []                      # the port was taken: no driver was created
+
+
+# ---- prep_px4cl.sh: the overlay to program as an argument, its own sha256 checked (W8 rebuild, 2026-12-05) ----
+
+def _fake_board(tmp_path):
+    import hashlib
+    import shutil
+    from pathlib import Path
+    board = tmp_path / "x500_hil"
+    board.mkdir()
+    shutil.copy(Path(__file__).resolve().parent / "board_px4cl" / "prep_px4cl.sh", board)
+    for name in ("overlay-px4cl", "overlay-px4cl-w8"):
+        d = board / name
+        d.mkdir()
+        files = {}
+        for f in ("design_nmpc_solver.bit", "design_nmpc_solver.hwh"):
+            (d / f).write_bytes((name + f).encode())
+            files[f] = {"sha256": hashlib.sha256((name + f).encode()).hexdigest()}
+        (d / "manifest.json").write_text(json.dumps({"model": {"name": name}, "solver": {}, "files": files}))
+    return board
+
+
+def _prep(board, *args):
+    import os
+    import subprocess
+    env = dict(os.environ, PREP_DRYRUN="1")
+    return subprocess.run(["bash", str(board / "prep_px4cl.sh"), *args], capture_output=True, text=True, env=env)
+
+
+def test_prep_programs_the_named_overlay_after_checking_its_own_sha256(tmp_path):
+    board = _fake_board(tmp_path)
+    r = _prep(board)                                            # default: the W3 overlay
+    assert r.returncode == 0 and f"would program {board}/overlay-px4cl\n" in r.stdout
+    r = _prep(board, "overlay-px4cl-w8")
+    assert r.returncode == 0 and "would program" in r.stdout and "overlay-px4cl-w8" in r.stdout
+    assert "overlay-px4cl-w8" in r.stdout.split("manifest model")[1]
+    (board / "overlay-px4cl-w8" / "design_nmpc_solver.bit").write_bytes(b"corrupted")
+    r = _prep(board, "overlay-px4cl-w8")
+    assert r.returncode != 0 and "REFUSED: overlay files do not match" in r.stdout
+    assert _prep(board).returncode == 0                         # the other overlay is still fine
+    r = _prep(board, "no-such-overlay")
+    assert r.returncode != 0 and "no overlay manifest" in r.stdout

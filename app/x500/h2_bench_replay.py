@@ -23,6 +23,11 @@ Also reported, not part of the rule:
                               for the >= 10^4 timing run)
 
     /usr/bin/python3 -s app/x500/h2_bench_replay.py --host 10.42.0.29 [--port 5760] [--n 100]
+
+--w8 (2026-12-05, handoff 2026-12-05-claude-to-claude-x500-go-n2-n1-w8.md section 4, "Bench"): the same replay
+and rule on overlay-px4cl-w8: 100 records (RNG seed 2026) from C3's (c) evaluation runs (c_eval_C3_*), the W8
+binaries, reference w8_arith_check_px4cl.json (arith_check_px4cl.py --w8), output w8_bench_replay.json. The server
+must report model=px4cl_x500_est_h0_W8_axis (the overlay's manifest), or nothing is sent.
 """
 
 from __future__ import annotations
@@ -45,9 +50,16 @@ import px4cl_model as M  # noqa: E402
 
 LOGS = AP.LOGS
 NH, NU = 25, 3
-POINT, CLAMP, W = "x500_est_h0", "axis", 3
-H1_FILE = LOGS / "h1_arith_check_px4cl.json"
+POINT, CLAMP = "x500_est_h0", "axis"
 REL_FLAG = 0.01
+VARIANTS = {   # w, reference file, record pattern, output, the overlay's manifest model name, label
+    "h2": (3, "h1_arith_check_px4cl.json", "h0_sil_w3_*", "h2_bench_replay.json", None,
+           "bench (KV260 PL, overlay-px4cl, W3, x500_est_h0, per-axis clamp); inputs: H0 SIL records "
+           "(SITL, x500_est); no closed loop"),
+    "w8": (8, "w8_arith_check_px4cl.json", "c_eval_C3_*", "w8_bench_replay.json", "px4cl_x500_est_h0_W8_axis",
+           "bench (KV260 PL, overlay-px4cl-w8, W8, x500_est_h0, per-axis clamp); inputs: C3's (c) evaluation "
+           "records (SITL, x500_est, W8 + ref start); no closed loop"),
+}
 
 
 def pct(x, q) -> float:
@@ -66,20 +78,28 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=5760)
     ap.add_argument("--n", type=int, default=100)
     ap.add_argument("--timeout", type=float, default=1.0, help="s per board solve (bench: not the 50 ms deadline)")
-    ap.add_argument("--out", default=str(LOGS / "h2_bench_replay.json"))
+    ap.add_argument("--w8", action="store_true", help="the W8 bench on overlay-px4cl-w8 (see the docstring)")
+    ap.add_argument("--out", default=None)
     a = ap.parse_args(argv)
+    w, ref_name, pattern, out_name, model, label = VARIANTS["w8" if a.w8 else "h2"]
+    ref_file = LOGS / ref_name
+    a.out = a.out or str(LOGS / out_name)
     M.use_point(POINT)
-    half, flt = BP.binary(W, half=True, point=POINT, clamp=CLAMP), BP.binary(W, point=POINT, clamp=CLAMP)
+    half, flt = BP.binary(w, half=True, point=POINT, clamp=CLAMP), BP.binary(w, point=POINT, clamp=CLAMP)
     for b in (half, flt):
         if not b.exists():
-            raise SystemExit(f"missing {b}: build_px4cl.py --w 3 --point {POINT} --clamp {CLAMP} [--half]")
-    h1 = json.loads(H1_FILE.read_text())["records"]
-    samples = AP.sample_inputs(100, pattern="h0_sil_w3_*")[:a.n]      # the H1 sample (a smaller --n: its first n)
+            raise SystemExit(f"missing {b}: build_px4cl.py --w {w} --point {POINT} --clamp {CLAMP} [--half]")
+    h1 = json.loads(ref_file.read_text())["records"]
+    samples = AP.sample_inputs(100, pattern=pattern)[:a.n]      # the reference sample (a smaller --n: its first n)
     if [(s["run"], s["k"]) for s in samples] != [(r["run"], r["k"]) for r in h1[:len(samples)]]:
-        raise SystemExit(f"the sampled records differ from {H1_FILE.name}: not the same inputs")
+        raise SystemExit(f"the sampled records differ from {ref_file.name}: not the same inputs")
 
     rs = HL.RemoteSolver(a.host, a.port, seed=1, timeout_s=a.timeout)
-    print(f"server backend {rs.backend}, config {rs.config}; {len(samples)} records", flush=True)
+    print(f"server backend {rs.backend}, model {rs.model}, config {rs.config}; {len(samples)} records", flush=True)
+    if model and rs.model != model:
+        rs.close()
+        raise SystemExit(f"the server reports model={rs.model}, not {model}: wrong overlay (or an old server); "
+                         "nothing sent")
     if rs.backend != "overlay":
         print(f"WARNING: backend {rs.backend}, not the board's overlay: this is not a board replay", flush=True)
     recs, t0 = [], time.time()
@@ -115,10 +135,9 @@ def main(argv=None) -> int:
         v = v[np.isfinite(v)]
         return {"median_ms": 1e3 * float(np.median(v)), "max_ms": 1e3 * float(v.max())} if v.size else None
     timing = {k: ms(k) for k in ("rtt_s", "t_compute_s", "t_hw_s")}
-    res = {"label": "bench (KV260 PL, overlay-px4cl, W3, x500_est_h0, per-axis clamp); inputs: H0 SIL records "
-                    "(SITL, x500_est); no closed loop",
-           "server": {"host": a.host, "port": a.port, "backend": rs.backend, "config": rs.config},
-           "n": len(recs), "binaries": [str(half), str(flt)], "h1_file": str(H1_FILE),
+    res = {"label": label, "weights": w,
+           "server": {"host": a.host, "port": a.port, "backend": rs.backend, "model": rs.model, "config": rs.config},
+           "n": len(recs), "binaries": [str(half), str(flt)], "h1_file": str(ref_file),
            "rule": "for both metrics (cost, first-stage v_sp): median and p90 of board-vs-float <= float-vs-float",
            "vs_float": vs_float, "within_pso_noise_vs_float": all(v["pass"] for v in vs_float.values()),
            "vs_half": vs_half, "within_pso_noise_vs_half": all(v["pass"] for v in vs_half.values()),
