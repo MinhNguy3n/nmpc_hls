@@ -103,12 +103,16 @@ def pso_fsm_register_map(bda_data: bytes) -> dict[str, dict[str, int]]:
     return interfaces
 
 
-def package_overlay(xsa_path: Path, output_dir: Path, particles: int, iterations: int) -> None:
+def package_overlay(xsa_path: Path, output_dir: Path, particles: int, iterations: int, nu: int = 4,
+                    model_name: str | None = None) -> None:
     if not xsa_path.is_file():
         raise FileNotFoundError(xsa_path)
-    # The local BRAM layout's limits, as enforced by nmpc_overlay (MAX_PARTICLES, MAX_ITERATIONS):
-    # 25 x 4 words per particle in the 8 KiB x/y/v_mem, the fitness history below 0x200 in pso_mem.
-    if not 2 <= particles <= 8192 // (25 * 4 * 4) or not 1 <= iterations <= 0x200 // 4:
+    # The local BRAM layout's limits, as enforced by nmpc_overlay (max_particles(nu), MAX_ITERATIONS, MAX_NU):
+    # 25 x n_U words per particle in the 8 KiB x/y/v_mem, the fitness history below 0x200 in pso_mem; current_mem's
+    # regions were laid out for 12 states, 25 steps and n_U <= 4.
+    if not 1 <= nu <= 4:
+        raise ValueError(f"n_U = {nu} does not fit this block design's memories (1..4)")
+    if not 2 <= particles <= 8192 // (25 * nu * 4) or not 1 <= iterations <= 0x200 // 4:
         raise ValueError(f"PSO size {particles} x {iterations} does not fit this block design's memories")
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -151,6 +155,8 @@ def package_overlay(xsa_path: Path, output_dir: Path, particles: int, iterations
             "pso_fsm_1": register_map,
         },
         "solver": {"particles": particles, "iterations": iterations},
+        **({} if nu == 4 and model_name is None else
+           {"model": {"nx": 12, "nu": nu, "horizon": 25, **({"name": model_name} if model_name else {})}}),
         "files": {
             bit_path.name: {"sha256": sha256(bit_path)},
             hwh_path.name: {"sha256": sha256(hwh_path)},
@@ -171,8 +177,12 @@ def main() -> None:
     # The XSA does not record the PSO size; state the _n_S/_maxiter the IPs were built with.
     parser.add_argument("--particles", required=True, type=int, help="config.hpp _n_S of the build")
     parser.add_argument("--iterations", required=True, type=int, help="config.hpp _maxiter of the build")
+    # Only overlays that are not the 12-state, n_U = 4 quadrotor solver write a "model" entry (2026-12-04).
+    parser.add_argument("--nu", type=int, default=4, help="config.hpp _n_U of the build (default 4)")
+    parser.add_argument("--model-name", default=None, help="e.g. px4cl_x500_est_h0_W3 (written to the manifest)")
     arguments = parser.parse_args()
-    package_overlay(arguments.xsa, arguments.output, arguments.particles, arguments.iterations)
+    package_overlay(arguments.xsa, arguments.output, arguments.particles, arguments.iterations, arguments.nu,
+                    arguments.model_name)
 
 
 if __name__ == "__main__":

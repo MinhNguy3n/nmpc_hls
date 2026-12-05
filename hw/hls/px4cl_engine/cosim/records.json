@@ -1,0 +1,23 @@
+{
+ "label": "bench inputs from the H0 SIL records (SITL, x500_est)",
+ "n": 4,
+ "records": [
+  {
+   "run": "h0_sil_w3_R1_seed1_20261204_145024",
+   "k": 37
+  },
+  {
+   "run": "h0_sil_w3_R1_seed5_20261204_153639",
+   "k": 157
+  },
+  {
+   "run": "h0_sil_w3_R2_seed5_20261204_154200",
+   "k": 670
+  },
+  {
+   "run": "h0_sil_w3_R1_seed1_20261204_145024",
+   "k": 695
+  }
+ ],
+ "values_per_record": 1812
+}

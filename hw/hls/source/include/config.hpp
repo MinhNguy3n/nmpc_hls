@@ -191,6 +191,68 @@ const _hw_top_real rand_max = 1.0;
 
     #define  _Rising_Time 0
     const _hw_top_real _tr[] =  {10, 10, 10, 0, 0, 8, 0, 0, 0, 0, 0, 0};
+#elif defined(PX4CL_CONFIG)
+
+    // PX4 closed-loop model (X500 SITL study, S5b): models/hls_px4cl.hpp. SITL; mockup sniff-drone constants and
+    // PX4 tuning. State [p (3), v (3), a (3), p_sp (3)], control = the velocity setpoint, normalized +-100
+    // (x, y: +-0.8 m/s; z: +-0.3 m/s, the S5a validated envelope). Weight sets W1-W6 declared in the S5b reply
+    // (.copilot/chats/2026-11-24-claude-x500-reply-s5b.md) before any tuning run; PX4CL_W selects one.
+    #define _Nh 25
+    #define _Nu 25      // = _Nh
+    #define _Nx 12
+    #define _n_U 3
+    #ifndef PX4CL_W
+    #define PX4CL_W 1
+    #endif
+    const _hw_top_real  _Ts = 0.05;
+    const _hw_top_real  _u_max[] =  {100, 100, 100};
+    const _hw_top_real  _u_min[] =  {-100, -100, -100};
+    // Velocity-setpoint increments per 50 ms stage: 0.1 m/s (x, y) and 0.05 m/s (z), i.e. 2 and 1 m/s^2 of
+    // setpoint rate, in normalized units (0.1 / 0.008, 0.05 / 0.003). The increment bound of the deployed PSO.
+    const _hw_top_real  _du_max[] =  {12.5, 12.5, 16.6666667};
+    const _hw_top_real  _uss[] = {0.0, 0.0, 0.0};
+
+    #define  _Parametrization 0
+    // Not used by the evaluator; mirrored from the quadrotor block so code naming them compiles.
+    const _hw_top_real  _Lambda = 5;
+    const _hw_top_real  _q_param = 2;
+    const _hw_top_real  _pmax[] =  {1, 1, 1};
+    const _hw_top_real  _pmin[] =  {-1, -1, -1};
+
+    // Position tracked (1); a_x, a_y "controlled" with weight 0 and reference 0, so that leaving their limits
+    // switches to the 1e4 penalty: the 10 deg tilt envelope |a_xy| <= g tan 10 = 1.73 m/s^2, as a per-axis box
+    // of 1.73 / sqrt 2 = 1.2233 (the box lies inside the disc). Everything else untracked, +-1e3.
+    const unsigned short _controlled_state[] = {1, 1, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0};
+    const _hw_top_real  _state_upper_limits[_Nx] =  {1e3, 1e3, 1e3, 1e3, 1e3, 1e3, 1.2233, 1.2233, 1e3, 1e3, 1e3, 1e3};
+    const _hw_top_real  _state_lower_limits[_Nx] =  {-1e3, -1e3, -1e3, -1e3, -1e3, -1e3, -1.2233, -1.2233, -1e3, -1e3, -1e3, -1e3};
+#if PX4CL_W == 1
+    const _hw_top_real  _Q[] =  {1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _Qf[] =  {10, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _R[] =  {0.0, 0.0, 0.0};
+#elif PX4CL_W == 2
+    const _hw_top_real  _Q[] =  {1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _Qf[] =  {3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _R[] =  {0.0, 0.0, 0.0};
+#elif PX4CL_W == 3
+    const _hw_top_real  _Q[] =  {1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _Qf[] =  {30, 30, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _R[] =  {0.0, 0.0, 0.0};
+#elif PX4CL_W == 4
+    const _hw_top_real  _Q[] =  {3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _Qf[] =  {10, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _R[] =  {0.0, 0.0, 0.0};
+#elif PX4CL_W == 5
+    const _hw_top_real  _Q[] =  {1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _Qf[] =  {10, 10, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _R[] =  {3.05e-05, 3.05e-05, 3.05e-05};
+#elif PX4CL_W == 6
+    const _hw_top_real  _Q[] =  {1, 1, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _Qf[] =  {10, 10, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const _hw_top_real  _R[] =  {0.0, 0.0, 0.0};
+#endif
+
+    #define  _Rising_Time 0
+    const _hw_top_real _tr[] =  {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 #elif defined(UNICYCLE_CONFIG)
 
     // Unicycle (Husky A300 SIL model): state [x (m), y (m), psi (rad)], control [v, omega] in

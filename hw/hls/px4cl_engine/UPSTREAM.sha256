@@ -1,0 +1,8 @@
+# frozen copies (read-only origin: worktree arc-shared-rollout, commit d0d4cdd, 2026-12-04)
+# eval_multi.cpp = git show d0d4cdd:hw/hls/proto_arc/eval_multi.cpp (the committed default schedule that built engine_10x40 / engine_3x24;
+#   the uncommitted working copy only adds the PROTO_SCHED_OVERLAP schedule)
+2bd5d285fc79829d85d29a9747fbfeb3275352c7f5b7ad4c6348b1ceb222ba25  hw/hls/proto_arc/eval_multi.cpp@HEAD
+55873a18b2301f99024a6402e25fa3067cea505ea5e5b13f1a3f7605f108060c  hw/hls/proto_arc/hls_script_engine_ips.tcl
+b09285d4c3a0de18cf41ba788ec3d487679a3fca6791fce8284f8fa500b7e71b  hw/hls/proto_arc/hls_eval.tcl
+405464050198660a7ee1151c60c66ff40eed402b967f5e761856efb0467710be  hw/hls/proto_arc/gen_headers.sh
+3f94dd8b2a42dc8df6d19978a3597a3a3c7167162a15fff93a099643a4737888  hw/build/slurm_engine_3x24/build.tcl

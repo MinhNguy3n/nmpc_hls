@@ -1,0 +1,7 @@
+# generated (build_px4cl_engine.sh, cosim runs); keep only scripts, sources, records and summaries
+gen/
+ip_repo/
+hls_build/
+cosim/c/
+cosim/run_*/
+cosim/failed_*/

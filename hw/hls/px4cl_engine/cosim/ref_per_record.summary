@@ -1,0 +1,4 @@
+record 0: RTL(new) vs RTL(deployed): DIFFERENT; latency 173787/174289/174791
+record 1: RTL(new) vs RTL(deployed): DIFFERENT; latency 173285/174163/175042
+record 2: RTL(new) vs RTL(deployed): DIFFERENT; latency 173787/174414/175042
+record 3: RTL(new) vs RTL(deployed): DIFFERENT; latency 173787/174163/174540

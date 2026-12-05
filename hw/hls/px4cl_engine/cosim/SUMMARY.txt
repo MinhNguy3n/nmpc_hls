@@ -1,0 +1,18 @@
+PX4CL evaluator gates (X500 HIL H1, 2026-12-04); bench label; S = 10, II 8, xck26, 8 ns; Vitis HLS 2025.2
+records: cosim/records.json (4 H0 SIL inputs x 2 calls)
+
+C (g++ + Xilinx fpo bit-accurate half), engine eval_multi vs deployed hls_pso evaluator: IDENTICAL (6080 words, 54 updates in 80 evaluations)
+Vitis csim (half), engine: IDENTICAL to the g++ half C dump
+cosim engine (all 4 records, 8 calls): PASS, latency min/avg/max 14198/14589/14905 cycles
+cosim deployed, record 0: latency 173787/174289/174791
+cosim deployed, record 1: latency 173285/174163/175042
+cosim deployed, record 2: latency 173787/174414/175042
+cosim deployed, record 3: latency 173787/174163/174540
+  (deployed all-4-records run: xsim killed at call 5 of 8 under the 8 GB cap: failed_ref_all4_*; rerun per record)
+
+PX4CL evaluator, S=10, II 8, H0 records r0-r3, call 0 (inputs independent of any C run: records, find = max, y = 0)
+RTL(engine eval_multi) vs RTL(deployed hls_pso): 0 of 3040 words differ
+RTL(engine) vs C half model: 26 of 3040 words differ (find 26/40, y 0/3000)
+  find words below 100: max |RTL - C| = 28 LSB of 2^-15
+call 1 is not compared across designs: Vitis cosim feeds each RTL call the C run's stored bests, and the two
+runs' C sides differ (engine: half model; deployed: float model, its volatile header set has no half C path)

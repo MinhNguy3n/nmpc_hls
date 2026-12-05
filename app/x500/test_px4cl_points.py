@@ -1,0 +1,144 @@
+"""H0 (2026-12-04): PX4CL model points, the header patch, the excite_hi profile and the speed check (offline)."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "sitl"))
+import build_px4cl as BP  # noqa: E402
+import ident_px4cl as ID  # noqa: E402
+import planner_cl as PC  # noqa: E402
+import px4cl_model as M  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def restore_point():
+    yield
+    PC.use_point("mockup_s5a")
+
+
+def header_text() -> str:
+    return (BP.SRC / "include/models/hls_px4cl.hpp").read_bytes().decode()
+
+
+def test_mockup_point_reproduces_the_header_byte_for_byte():
+    t = header_text()
+    assert BP.patch_header(t, M.load_point("mockup_s5a")) == t
+
+
+def test_mockup_point_reproduces_the_s5b_solver_form():
+    u0, s0 = M.U_SCALE.copy(), M.SOLVER
+    d = M.use_point("mockup_s5a")
+    assert np.array_equal(M.U_SCALE, u0) and M.SOLVER == s0 and M.POINT == "mockup_s5a"
+    assert (PC.V_VALID_XY, PC.V_VALID_Z) == (0.63, 0.2) and d["tau_xy"] == 0.530
+
+
+def test_use_point_switches_scale_gains_and_binary(tmp_path, monkeypatch):
+    d = dict(M.load_point("mockup_s5a"), name="t_h0", tau_xy=0.2, v_xy_box=0.85, v_valid_xy=1.2,
+             gains={"Kp_xy": 0.95, "Kv_xy": 1.8, "Kd_xy": 0.2, "Kp_z": 1.0, "Kv_z": 4.0, "Kd_z": 0.0})
+    (tmp_path / "t_h0.json").write_text(json.dumps(d))
+    monkeypatch.setattr(M, "POINTS_DIR", tmp_path)
+    PC.use_point("t_h0")
+    assert np.allclose(M.U_SCALE, [0.0085, 0.0085, 0.003]) and M.SOLVER.Kp_xy == 0.95 and M.SOLVER.tau_xy == 0.2
+    assert PC.V_VALID_XY == 1.2 and PC.solver_binary(3).name.endswith("_t_h0")
+    x = np.r_[0, 0, 1.5, 0, 0, 0, 0, 0, 0, 1.0, 0, 1.5]          # p_sp 1 m ahead in x, at rest
+    xd = M.derivative_solver(x, np.zeros(3))
+    assert xd[6] == pytest.approx((1.8 * 0.95 * 1.0) / 0.2)        # a_x' = (Kv Kp dp - a) / tau
+
+
+def test_patch_changes_only_the_constants_and_the_note():
+    t = header_text()
+    d = dict(M.load_point("mockup_s5a"), name="t2", tau_xy=0.25, v_xy_box=0.85,
+             gains={"Kp_xy": 0.95, "Kv_xy": 1.8, "Kd_xy": 0.2, "Kp_z": 1.0, "Kv_z": 4.0, "Kd_z": 0.0})
+    p = BP.patch_header(t, d)
+    changed = [b for a, b in zip(t.splitlines(), p.splitlines()[1:]) if a != b]      # after the inserted note
+    assert p.splitlines()[2].startswith("// MODEL POINT t2")
+    assert "\r\n" in p and p.count("\r\n") == t.count("\r\n") + 1
+    for frag in ("vxy_per_unit = 0.0085;", "kp_xy = 0.95;", "kv_xy = 1.8;", "kd_xy = 0.2;", "inv_tau_xy = 4.0;"):
+        assert frag in p
+    with pytest.raises(ValueError):
+        BP.patch_header(t, dict(d, gains=dict(d["gains"], Kd_z=0.1)))
+
+
+def test_excite_hi_profile():
+    import arena_node as A
+    dur = A.EXCH_STEP_S + A.EXC_SINE_S
+    tt, vv, pp = A.excite_table(201, dur, [0.0, 0.0, 1.5], dt=0.01, fn=A.excite_hi_v)
+    sp = np.hypot(vv[:, 0], vv[:, 1])
+    assert sp.max() == pytest.approx(1.2, abs=1e-6)
+    steps = tt <= A.EXCH_STEP_S
+    assert np.allclose(pp[steps][-1], [0, 0, 1.5], atol=0.02)    # through-centre pulses end where they started
+    assert np.allclose(vv[0], 0) and np.allclose(vv[-1], 0)
+    acc = np.abs(np.diff(vv[steps], axis=0)) / 0.01
+    assert acc.max() <= A.EXCH_RAMP + 1e-6                          # ramps, no steps
+    assert np.array_equal(A.excite_hi_v(10.0, 201), A.excite_hi_v(10.0, 202))      # pulses do not depend on the seed
+
+
+def test_speed_check_bins_and_unbroken_rule(monkeypatch):
+    rows = ([(0.3, 0.02)] * 20 + [(0.6, 0.03)] * 20 + [(0.8, 0.08)] * 20 + [(1.0, 0.03)] * 20)
+    d = {"x": 1}
+    monkeypatch.setattr(ID, "windows", lambda d: list(range(len(rows))))
+    monkeypatch.setattr(ID, "window_speed", lambda d, w: rows[w][0])
+    monkeypatch.setattr(ID, "horizon_error", lambda d, w, P: rows[w][1])
+    r = ID.speed_check([d], None)
+    assert [b["pass"] for b in r["bins"]] == [True, True, False, True, False]
+    assert r["v_valid_xy"] == 0.7                                   # the 0.9-1.1 bin passes but the run is broken
+
+
+def test_x500_est_point_c_model_matches_python(tmp_path, monkeypatch):
+    if not (BP.XILINX / "Vitis/include").exists():
+        pytest.skip("no Vitis headers")
+    d = dict(M.load_point("mockup_s5a"), name="selftest_h0", tau_xy=0.22, v_xy_box=0.85, v_valid_xy=1.2,
+             gains={"Kp_xy": 0.95, "Kv_xy": 1.8, "Kd_xy": 0.2, "Kp_z": 1.0, "Kv_z": 4.0, "Kd_z": 0.0})
+    (tmp_path / "selftest_h0.json").write_text(json.dumps(d))
+    monkeypatch.setattr(M, "POINTS_DIR", tmp_path)
+    exe = BP.build(3, point="selftest_h0")
+    PC.use_point("selftest_h0")
+    rng = np.random.default_rng(5)
+    x0 = np.r_[rng.uniform(-1, 1, 3) + [0, 0, 1.5], rng.uniform(-0.5, 0.5, 3), rng.uniform(-0.5, 0.5, 2), 0,
+               rng.uniform(-1, 1, 3) + [0, 0, 1.5]]
+    u = rng.uniform(-100, 100, (25, 3))
+    r = subprocess.run([str(exe), "trajectory"], capture_output=True, text=True, check=True,
+                       input=" ".join(f"{v:.12g}" for v in [*x0, *np.zeros(300), *u.ravel()]))
+    S = np.array([[float(v) for v in ln.split()[2:14]] for ln in r.stdout.splitlines() if ln.startswith("S ")])
+    assert S.shape == (25, 12) and np.abs(S - M.solver_rollout(x0, u)[1:]).max() < 1e-6
+
+
+# ---- H1 (2026-12-04): the hardware clamp and the engine header sets ----
+
+def test_axis_clamp_removes_sqrt_and_division_and_keeps_crlf():
+    src = (BP.SRC / "include/models/hls_px4cl.hpp").read_bytes().decode()
+    out = BP.axis_clamp(BP.patch_header(src, M.load_point("x500_est_h0")), 9.81)
+    code = re.sub(r"//[^\n]*", "", out)
+    assert "sqrt" not in code and "/ " not in code.replace("// ", "") and "scale" not in code
+    assert "const _model_real a_axis_max = 6.9367175;" in out and "const _model_real a_axis_min = -6.9367175;" in out
+    assert out.count("\r\n") == out.count("\n")                    # CRLF kept on every line
+    for t in ("if (cx > a_axis_max)", "cx = a_axis_min;", "if (cy < a_axis_min)", "cy = a_axis_max;"):
+        assert t in out
+    with pytest.raises(ValueError, match="disc clamp"):
+        BP.axis_clamp(out, 9.81)                                    # applied twice: the block is gone
+
+
+def test_engine_headers_differ_from_source_only_where_intended(tmp_path):
+    cfg, ev = BP.engine_headers(tmp_path / "gen", "x500_est_h0", "axis", 10, 40)
+    src = BP.SRC / "include"
+    changed = sorted(str(f.relative_to(cfg)) for f in cfg.rglob("*") if f.is_file()
+                     and f.read_bytes() != (src / f.relative_to(cfg)).read_bytes())
+    assert changed == ["config.hpp", "models/hls_px4cl.hpp"]
+    a, b = ((src / "config.hpp").read_bytes().splitlines(), (cfg / "config.hpp").read_bytes().splitlines())
+    diff = [(x, y) for x, y in zip(a, b) if x != y]
+    assert len(a) == len(b) and [y.split()[:3] for _, y in diff] == [[b"#define", b"_n_S", b"10"],
+                                                                         [b"#define", b"_maxiter", b"40"]]
+    pipe = (ev / "models/model_pipe.hpp").read_bytes()
+    assert not re.search(rb"(?m)^[ \t]*#pragma HLS", pipe) and b"volatile" not in pipe and pipe.count(b">void __model_pipe(") == 1
+    assert b"HLS_PX4CL_PIPE_HPP" in pipe and b"a_axis_max" in pipe
+    assert not any(b"volatile " in f.read_bytes() for f in ev.rglob("*.hpp"))

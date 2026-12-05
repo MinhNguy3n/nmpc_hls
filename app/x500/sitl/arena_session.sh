@@ -1,0 +1,80 @@
+#!/bin/bash
+# One S2 arena session INSIDE the nmpc-jazzy-px4 container (run_px4.sh arena). SITL only.
+#   1. Micro-XRCE-DDS-Agent; 2. PX4 SITL: x500_sniff_mocap in arena_7x8 (RTF in the world file), spawned under
+#   the start point; 3. ros_gz_bridge: /clock, ground-truth odometry; 4. mocap_node.py (emulated OptiTrack ->
+#   PX4 external vision, seed $SEED); 5. arena_node.py --mode $MODE.
+# Output: ~/logs/x500_sitl/s2_<TAG>_<time>/ (px4.log, agent.log, bridge.log, mocap.log, arena.log, *.npz,
+# arena.json, mocap_stats.json, params_effective.txt, the .ulg).
+source /opt/ros/jazzy/setup.bash
+source ~/px4_ws/install/setup.bash
+set -uo pipefail
+MODEL=${MODEL:-x500_sniff_mocap}     # 2026-12-02: overridable (x500_est_mocap etc.); default = the mockup
+WORLD=arena_7x8
+MODE=${MODE:?MODE}
+REF=${REF:-R1}
+YAW_MODE=${YAW_MODE:-tangent}
+SEED=${SEED:-1}
+SOLVER=${SOLVER:-float}
+CHARGE=${CHARGE:-board_distribution}
+DURATION=${DURATION:-60}
+STALL_AT=${STALL_AT:-0}
+STALL_S=${STALL_S:-1.0}
+LEAD=${LEAD:-0.0}
+WEIGHTS=${WEIGHTS:-1}
+PX4CL_POINT=${PX4CL_POINT:-mockup_s5a}   # H0 (2026-12-04): the PX4CL model point (params/px4cl_points)
+REMOTE=${REMOTE:-}                       # H2 (2026-12-05): HOST:PORT of the KV260 solve server (px4cl mode = HIL)
+TAG=${TAG:-${MODE}_${REF}_seed${SEED}}
+OUT=~/logs/x500_sitl/${STAGE:-s2}_${TAG}_$(date +%Y%m%d_%H%M%S)
+mkdir -p "$OUT"
+PX4_DIR=~/px4/PX4-Autopilot
+B=$PX4_DIR/build/px4_sitl_default
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+PIDS=()
+cleanup() {
+  for p in "${PIDS[@]}"; do kill -INT "$p" 2>/dev/null; done
+  sleep 3
+  for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null; done
+  pkill -f "gz sim" 2>/dev/null; pkill -f "bin/px4" 2>/dev/null; pkill -f parameter_bridge 2>/dev/null
+  wait 2>/dev/null
+}
+trap cleanup EXIT
+
+# spawn pose under the start point (arena ENU), yaw = the start yaw
+POSE=$(python3 -B -c "
+import sys; sys.path.insert(0, '$HERE'); import arena_node as A
+p, y = A.start_pose('$MODE', '$REF', '$YAW_MODE'); print(f'{p[0]},{p[1]},0.25,0,0,{y}')")
+echo "s2 session $TAG: mode $MODE ref $REF yaw $YAW_MODE seed $SEED solver $SOLVER spawn $POSE -> $OUT"
+git -C "$PX4_DIR" describe --tags --exact-match > "$OUT/px4_version.txt"
+sha256sum "$B/etc/init.d-posix/airframes/"*"_gz_$MODEL" "$PX4_DIR/Tools/simulation/gz/models/$MODEL/model.sdf" \
+  "$PX4_DIR/Tools/simulation/gz/worlds/$WORLD.sdf" > "$OUT/installed_sha256.txt" 2>&1
+rm -f "$B"/rootfs/parameters*.bson "$B"/rootfs/dataman
+touch "$OUT/.start"
+
+MicroXRCEAgent udp4 -p 8888 > "$OUT/agent.log" 2>&1 &
+PIDS+=($!)
+HEADLESS=1 PX4_SIM_MODEL="gz_$MODEL" PX4_GZ_WORLD="$WORLD" PX4_GZ_MODEL_POSE="$POSE" "$B/bin/px4" -d > "$OUT/px4.log" 2>&1 &
+PIDS+=($!)
+for _ in $(seq 240); do grep -q "Startup script returned" "$OUT/px4.log" && break; sleep 0.5; done
+grep -q "Startup script returned" "$OUT/px4.log" || { echo "PX4 did not start"; tail -30 "$OUT/px4.log"; exit 3; }
+gz topic -l > "$OUT/gz_topics.txt" 2>&1
+GT=/model/${MODEL}_0/odometry_gt
+ros2 run ros_gz_bridge parameter_bridge "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock" \
+  "$GT@nav_msgs/msg/Odometry[gz.msgs.Odometry" > "$OUT/bridge.log" 2>&1 &
+PIDS+=($!)
+( cd "$B/rootfs" && for n in EKF2_EV_CTRL EKF2_HGT_REF EKF2_GPS_CTRL EKF2_MAG_TYPE EKF2_EV_DELAY UXRCE_DDS_SYNCT \
+    MC_ROLL_P MPC_XY_P MPC_XY_VEL_P_ACC NAV_DLL_ACT NAV_RCL_ACT CA_ROTOR0_CT SIM_GZ_EC_MIN1; do
+    "$B/bin/px4-param" show -q "$n" | tr '\n' ' '; echo " $n"; done ) > "$OUT/params_effective.txt" 2>&1
+
+python3 -u -B "$HERE/mocap_node.py" --seed "$SEED" --gt-topic "$GT" --out "$OUT" > "$OUT/mocap.log" 2>&1 &
+MOCAP_PID=$!
+PIDS+=($MOCAP_PID)
+python3 -u -B "$HERE/arena_node.py" --mode "$MODE" --ref "$REF" --yaw-mode "$YAW_MODE" --seed "$SEED" \
+  --solver "$SOLVER" --charge-mode "$CHARGE" --duration "$DURATION" --stall-at "$STALL_AT" --stall-s "$STALL_S" --lead "$LEAD" --weights "$WEIGHTS" --px4cl-point "$PX4CL_POINT" \
+  --gt-topic "$GT" --out "$OUT" ${REMOTE:+--remote "$REMOTE"} 2>&1 | tee "$OUT/arena.log" \
+  | grep -E "phase|supervisor|done|axis|cut|HIL|\{\"result"
+rc=${PIPESTATUS[0]}
+kill -INT $MOCAP_PID 2>/dev/null; sleep 2
+echo "arena_node exit code: $rc (0 complete, 2 failed/incomplete)"
+find "$B/rootfs/log" -name '*.ulg' -newer "$OUT/.start" -exec cp {} "$OUT/" \; 2>/dev/null
+grep -E "WARN|ERROR" "$OUT/px4.log" | head -40 > "$OUT/px4_warnings.txt"
+exit $rc

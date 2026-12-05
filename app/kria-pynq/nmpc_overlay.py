@@ -15,14 +15,25 @@ DESIGN_REVISION = 4
 NX = 12
 NU = 4
 HORIZON = 25
+# Problem shape of overlays whose manifest has no "model" entry: every overlay before the PX4CL one (2026-12-04)
+# is the 12-state quadrotor solver with n_U = 4. The PX4CL overlay (X500 HIL) has n_U = 3. NX and HORIZON are fixed
+# by this block design: the address constants of current_mem's regions were laid out for 12 states x 25 steps.
+DEFAULT_MODEL = {"nx": NX, "nu": NU, "horizon": HORIZON}
+MAX_NU = 4
 # PSO size of overlays whose manifest predates the "solver" entry (fix6 and earlier).
 DEFAULT_SOLVER = {"particles": 10, "iterations": 100}
 # Largest PSO size this block design's local BRAM layout holds: in pso_mem the per-iteration fitness
 # history (offset 0) must end before find_local (0x200), and each 8 KiB x/y/v_mem holds
-# particles x HORIZON x NU words. The output buffer is allocated for MAX_ITERATIONS, so it is never
+# particles x HORIZON x n_U words. The output buffer is allocated for MAX_ITERATIONS, so it is never
 # smaller than what a bitstream of this design writes, whatever its manifest says.
 MAX_ITERATIONS = 0x200 // 4
-MAX_PARTICLES = 8192 // (HORIZON * NU * 4)
+
+
+def max_particles(nu: int = NU) -> int:
+    return 8192 // (HORIZON * nu * 4)
+
+
+MAX_PARTICLES = max_particles(NU)
 FRACTIONAL_BITS = 15
 FIXED_SCALE = 1 << FRACTIONAL_BITS
 
@@ -90,7 +101,8 @@ class NmpcOverlay:
         overlay_path = Path(overlay_dir).expanduser().resolve()
         print("Overlay path: " + str(overlay_path))
         manifest = self._verify_manifest(overlay_path)
-        solver = self._solver_size(manifest)  # validated before programming or allocating anything
+        model = self._model_shape(manifest)   # validated before programming or allocating anything
+        solver = self._solver_size(manifest, model["nu"])
         bitstream = overlay_path / "design_nmpc_solver.bit"
         hwh = overlay_path / "design_nmpc_solver.hwh"
 
@@ -111,16 +123,18 @@ class NmpcOverlay:
         self.overlay = Overlay(str(bitstream), download=download)
         self.register_map = manifest["platform"][FSM_INSTANCE]
         self.solver = solver
+        self.model = model
+        self.nx, self.nu, self.horizon = model["nx"], model["nu"], model["horizon"]
         control_map = self.register_map["s_axi_control"]
         argument_map = self.register_map["s_axi_control_r"]
         self.control = MMIO(control_map["base"], control_map["range"])
         self.arguments = MMIO(argument_map["base"], argument_map["range"])
         self._buffers = {
-            "u_curr": allocate(shape=(NU,), dtype=np.int32),
-            "x_curr": allocate(shape=(NX,), dtype=np.int32),
-            "xref": allocate(shape=(HORIZON, NX), dtype=np.int32),
-            "last_best": allocate(shape=(HORIZON, NU), dtype=np.int32),
-            "new_best": allocate(shape=(HORIZON, NU), dtype=np.int32),
+            "u_curr": allocate(shape=(self.nu,), dtype=np.int32),
+            "x_curr": allocate(shape=(self.nx,), dtype=np.int32),
+            "xref": allocate(shape=(self.horizon, self.nx), dtype=np.int32),
+            "last_best": allocate(shape=(self.horizon, self.nu), dtype=np.int32),
+            "new_best": allocate(shape=(self.horizon, self.nu), dtype=np.int32),
             "bestfitness": allocate(shape=(MAX_ITERATIONS,), dtype=np.int32),
         }
         self._closed = False
@@ -156,10 +170,24 @@ class NmpcOverlay:
         )
 
     @staticmethod
-    def _solver_size(manifest: dict[str, Any]) -> dict[str, int]:
+    def _model_shape(manifest: dict[str, Any]) -> dict[str, int]:
+        """Problem shape from the manifest's "model" entry (DEFAULT_MODEL if absent), checked against the design."""
+        model = {**DEFAULT_MODEL, **manifest.get("model", {})}
+        limits = {"nx": (NX, NX), "horizon": (HORIZON, HORIZON), "nu": (1, MAX_NU)}
+        for name, (low, high) in limits.items():
+            value = model.get(name)
+            if type(value) is not int or not low <= value <= high:
+                raise RuntimeError(
+                    f"Overlay manifest model.{name} = {value!r} is not an integer in [{low}, {high}], "
+                    "the shapes this block design's memory layout holds. Repackage the XSA."
+                )
+        return {name: model[name] for name in limits}
+
+    @staticmethod
+    def _solver_size(manifest: dict[str, Any], nu: int = NU) -> dict[str, int]:
         """PSO size from the manifest (DEFAULT_SOLVER if absent), checked against this design's limits."""
         solver = {**DEFAULT_SOLVER, **manifest.get("solver", {})}
-        limits = {"particles": (2, MAX_PARTICLES), "iterations": (1, MAX_ITERATIONS)}
+        limits = {"particles": (2, max_particles(nu)), "iterations": (1, MAX_ITERATIONS)}
         for name, (low, high) in limits.items():
             value = solver.get(name)
             if type(value) is not int or not low <= value <= high:
@@ -230,17 +258,23 @@ class NmpcOverlay:
         if timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
 
-        state = self._require_shape("curr_state", curr_state, (NX,))
-        reference = self._require_shape("xref", xref, (HORIZON, NX))
+        nx, nu, horizon = self.nx, self.nu, self.horizon
+        state = self._require_shape("curr_state", curr_state, (nx,))
+        reference = self._require_shape("xref", xref, (horizon, nx))
         current_control = self._require_shape(
-            "u_curr", np.zeros(NU) if u_curr is None else u_curr, (NU,)
+            "u_curr", np.zeros(nu) if u_curr is None else u_curr, (nu,)
         )
         warm_start = self._require_shape(
             "last_best",
-            np.zeros((HORIZON, NU)) if last_best is None else last_best,
-            (HORIZON, NU),
+            np.zeros((horizon, nu)) if last_best is None else last_best,
+            (horizon, nu),
         )
 
+        # The argument registers are rewritten every solve: another process that creates an NmpcOverlay on the same
+        # PL (e.g. a second server that then fails and exits) overwrites them with its own, later freed, buffer
+        # addresses; the PL would then read and write those, and this driver would return its own pre-fill
+        # (X500 HIL H2, 2026-12-05: all-zero plans after a second px4cl_server instance failed at bind).
+        self._configure_arguments()
         self._buffers["u_curr"][:] = encode_fixed(current_control)
         self._buffers["x_curr"][:] = encode_fixed(state)
         self._buffers["xref"][:] = encode_fixed(reference)

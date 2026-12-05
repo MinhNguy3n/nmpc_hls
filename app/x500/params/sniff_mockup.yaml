@@ -1,0 +1,102 @@
+# Sniff-drone MOCKUP, in the schema of docs/x500/measurement_procedure.md section 12, for the PX4 SITL work.
+# NOT the X500: generic constants compiled into the solver (hw/hls/source/include/models/hls_sniffbot.hpp,
+# SNIFFBOT_CONFIG in config.hpp), kept on purpose so that the Gazebo plant equals the solver's model as far as
+# rigid-body physics allows (S1, 2026-11-23). Every value: value, unit, source, and where it comes from.
+#   source: mockup         = a constant of the solver model (the line is given)
+#           mockup_choice  = chosen here for the simulation; the solver model has no such quantity
+#           derived        = computed by gen_drone_model.py from the entries above (shown here for reference
+#                            only; the generator recomputes and checks it)
+#           placeholder    = not used for the mockup
+# Switching to the X500 = gen_drone_model.py --params x500_measured.yaml (no solver_model block there).
+meta:
+  vehicle: sniff_mockup
+  px4_version: {value: v1.17.0, source: pinned, note: "app/x500/docker/pins.env"}
+  px4_params_file: {value: null, source: placeholder}
+airframe:
+  mass_takeoff: {value: 2.0, unit: kg, source: mockup, from: "hls_sniffbot.hpp: m = 2"}
+  battery: {cells: null, capacity_mAh: null, mass: null, source: placeholder}
+  payload_items: []
+  com_offset: {value: [0.0, 0.0, 0.0], unit: m, frame: FRD_from_frame_centre, source: mockup,
+               from: "the model has no CoM offset (thrust acts at the rotor positions about the CoM)"}
+  inertia_diag: {value: [1.2, 1.2, 2.3], unit: kg m^2, about: CoM, source: mockup,
+                 from: "hls_sniffbot.hpp: Ixx = 1.2, Iyy = 1.2, Izz = 2.3"}
+  # Rotor i = the solver's w_i (i = 1..4) = PX4 motor i = CA_ROTOR(i-1) = Gazebo motorNumber i-1.
+  # Derived from the M_mma rows below and checked by the generator: roll (0,-1,0,1) -> y = l*row,
+  # pitch (-1,0,1,0) -> x = -l*row (FLU), yaw (-1,1,-1,1) -> -1 = CCW from above.
+  rotor_positions: {value: [[0.25, 0.0, 0.0], [0.0, 0.25, 0.0], [-0.25, 0.0, 0.0], [0.0, -0.25, 0.0]],
+                    unit: m, frame: FRD_from_CoM, order: solver_plus, source: mockup,
+                    from: "hls_sniffbot.hpp: l = .25 and the M_mma signs (front, right, rear, left)"}
+  rotor_directions: {value: [1, -1, 1, -1], note: "+1 = CCW from above", source: mockup,
+                     from: "hls_sniffbot.hpp: M_mma yaw row (-1, 1, -1, 1) with tau_z about z-up"}
+propulsion:
+  motor: null
+  prop: null
+  esc_protocol: null
+  kf: {value: null, unit: N/(rad/s)^2, source: derived,
+       note: "thrust_max_per_motor / omega_max^2 (the solver's own kf = 1 means w_i is the thrust in N)"}
+  km_over_kf: {value: 0.2, unit: m, source: mockup, from: "hls_sniffbot.hpp: kM = 0.2 (tau_z per rotor = kM * w_i)"}
+  omega_max: {value: 1000.0, unit: rad/s, source: mockup_choice, note: "as PX4's stock gz x500"}
+  thrust_max_per_motor: {value_16v8: null, value_14v8: null, unit: N, source: derived,
+                         note: "max w_i over the corners of the solver's input box, + 10 % (solver_model below)"}
+  motor_tau_up: {value: 0.01, unit: s, source: mockup_choice, note: "the solver model has no motor lag; small"}
+  motor_tau_down: {value: 0.01, unit: s, source: mockup_choice, note: "as tau_up"}
+  thrust_curve_file: null
+  thrust_to_weight_14v8: {value: null, source: derived}
+flight:
+  hover_thrust_normalized: {value: null, source: derived, note: "m g / (4 thrust_max_per_motor)"}
+  hover_time_to_landing_voltage: {value: null, unit: s, source: placeholder}
+  vibration_ok: {value: null, note: "", source: placeholder}
+  setpoint_response: {source: placeholder, note: "SITL step table at STOP S1"}
+environment:
+  gravity: {value: 9.81, unit: m/s^2, source: mockup, from: "hls_sniffbot.hpp: g = 9.81 (set in the generated world)"}
+# Mockup only: the solver's input map, used to derive thrust_max_per_motor and to check the rotor layout.
+solver_model:
+  header: hw/hls/source/include/models/hls_sniffbot.hpp
+  l: {value: 0.25, unit: m, source: mockup, from: "l = .25"}
+  kf: {value: 1.0, source: mockup, from: "kf = 1"}
+  kM: {value: 0.2, unit: m, source: mockup, from: "kM = 0.2"}
+  b: {value: 4.905, unit: N, source: mockup, from: "b = 4.9050 (hover thrust per rotor: 4 b kf = m g)"}
+  M_mma: {value: [[1, 1, 1, 1], [0, -1, 0, 1], [-1, 0, 1, 0], [-1, 1, -1, 1]], source: mockup,
+          from: "M_mma rows: thrust, roll (tx), pitch (ty), yaw (tz)"}
+  M_mma_inv: {value: [[0.25, 0, -0.5, -0.25], [0.25, -0.5, 0, 0.25], [0.25, 0, 0.5, -0.25], [0.25, 0.5, 0, 0.25]],
+              source: mockup, from: "M_mma_inv"}
+  phys_u_min: {value: [-15, -3, -3, -3], unit: [N, N m, N m, N m], source: mockup, from: "phys_u_min"}
+  phys_u_max: {value: [15, 3, 3, 3], unit: [N, N m, N m, N m], source: mockup, from: "phys_u_max"}
+  f_max_margin: {value: 0.10, source: mockup_choice, note: "brief S1 item 2: + 10 %"}
+# PX4 gains for this vehicle, from the S1 SITL tuning (2026-11-23). Parameters not listed here come from the
+# generator: rate gains = stock scaled by the authority ratio, capped at PX4's documented maxima (gen notes).
+# Runs: ~/nmpc_sim/logs/x500_sitl/s1_tune*; the step table is in the S1 reply.
+px4_tuning:
+  note: "SITL only; for the mockup constants. The X500 needs its own tuning (measured inertia)."
+  MC_ROLL_P: {value: 3.0, source: sitl_tuning, note: "attitude loop below the capped rate loop (generator gave 1.57: x/y overshoot 27-40 %)"}
+  MC_PITCH_P: {value: 3.0, source: sitl_tuning, note: "as MC_ROLL_P"}
+  MC_ROLLRATE_MAX: {value: 45.0, unit: deg/s, source: sitl_tuning, note: "stock 220 deg/s cannot be braked at ~2 rad/s^2: diverged with MC_ROLL_P 4 (s1_tune2b)"}
+  MC_PITCHRATE_MAX: {value: 45.0, unit: deg/s, source: sitl_tuning, note: "as MC_ROLLRATE_MAX"}
+  MPC_XY_P: {value: 0.5, source: sitl_tuning, note: "slower position loop for the slow attitude loop"}
+  MPC_XY_VEL_P_ACC: {value: 1.2, source: sitl_tuning, note: "PX4's documented minimum"}
+  MPC_XY_VEL_I_ACC: {value: 0.2, source: sitl_tuning, note: "half of stock: less overshoot"}
+  MPC_XY_VEL_D_ACC: {value: 0.4, source: sitl_tuning, note: "twice stock: more damping"}
+# S2 arena variant (model x500_sniff_mocap, airframe 4098, world arena_7x8): PX4 estimator on mocap (external
+# vision), GPS and magnetometer off, PX4 lockstep time passed raw over uXRCE-DDS.
+px4_mocap:
+  note: "SITL only. Lab values: to confirm with the measured mocap chain (measurement doc section 10)."
+  EKF2_EV_CTRL: {value: 11, source: sitl_choice, note: "horizontal + vertical position + yaw (no EV velocity: mocap gives pose)"}
+  EKF2_HGT_REF: {value: 3, source: sitl_choice, note: "height reference = vision"}
+  EKF2_GPS_CTRL: {value: 0, source: sitl_choice, note: "GPS off (indoor arena)"}
+  EKF2_MAG_TYPE: {value: 5, source: sitl_choice, note: "magnetometer not fused (yaw from mocap)"}
+  SYS_HAS_GPS: {value: 0, source: sitl_choice, note: "no GPS arming checks"}
+  SYS_HAS_MAG: {value: 0, source: sitl_choice, note: "no magnetometer arming checks"}
+  EKF2_EV_DELAY: {value: 10, unit: ms, source: placeholder, note: "PLACEHOLDER_ T_mocap 5 + Wi-Fi base 3 + mean jitter 2 ms (car chain realistic_guess); timestamp_sample = arrival at the companion"}
+  EKF2_EVP_NOISE: {value: 0.01, unit: m, source: sitl_choice, note: "lower bound on the reported position noise (PX4 minimum)"}
+  EKF2_EVA_NOISE: {value: 0.05, unit: rad, source: sitl_choice, note: "lower bound on the reported angle noise (PX4 minimum)"}
+  UXRCE_DDS_SYNCT: {value: 0, source: sitl_choice, note: "no agent-clock offset: DDS timestamps are PX4 lockstep time = Gazebo sim time (checked in the S2 clock check)"}
+sitl:
+  arena_rtf: {value: 0.5, source: sitl_choice, note: "world real_time_factor for every S2/S3 run (B0 and NMPC alike); the float solver needs 14.5 ms wall (max 16.6) per solve against the 30 ms charged"}
+link: {port: null, baud: null, odometry_rate_hz: null, rtt_ms: null, source: placeholder}
+kv260_power: {idle_W: null, solve_W: null, peak_W: null, regulator_efficiency: null, source: placeholder}
+mocap: {source: placeholder, note: "S2: from app/rc_car/params/command_chain.yaml (mocap block)"}
+arena:
+  size: {value: [7.0, 8.0], unit: m, source: measured}
+  net_height: {value: 5.0, unit: m, source: measured}
+  geofence_margin: {value: 1.0, unit: m, source: placeholder}
+  max_altitude: {value: 3.0, unit: m, source: placeholder}

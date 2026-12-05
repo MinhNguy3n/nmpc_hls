@@ -1,0 +1,6 @@
+PX4CL evaluator, S=10, II 8, H0 records r0-r3, call 0 (inputs independent of any C run: records, find = max, y = 0)
+RTL(engine eval_multi) vs RTL(deployed hls_pso): 0 of 3040 words differ
+RTL(engine) vs C half model: 26 of 3040 words differ (find 26/40, y 0/3000)
+  find words below 100: max |RTL - C| = 28 LSB of 2^-15
+call 1 is not compared across designs: Vitis cosim feeds each RTL call the C run's stored bests, and the two
+runs' C sides differ (engine: half model; deployed: float model, its volatile header set has no half C path)

@@ -1,0 +1,7 @@
+# H2 (2026-12-05): short HIL engineering check, R1 seeds 1-2, W3 on the KV260 board solver (px4cl_server.py
+# --backend overlay, overlay-px4cl) over the wired link. Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0
+# REMOTE=10.42.0.29:5760, only after the bench steps and with the 6C unpowered or TELEM2 unplugged and no uXRCE-DDS
+# agent on the board. Analysis: analyze_h2.py. Not a tracking comparison.
+# STAGE TAG MODE REF SEED LEAD_S [WEIGHTS]
+h2 hil_w3_R1_seed1 px4cl R1 1 0.0 3
+h2 hil_w3_R1_seed2 px4cl R1 2 0.0 3

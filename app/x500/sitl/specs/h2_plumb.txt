@@ -1,0 +1,5 @@
+# H2 plumbing (2026-12-05): the HIL path (--remote) with a LOCAL server (px4cl_server.py --backend cmodel, float C
+# model, x500_est_h0 axis clamp, --inject-delay 150:0.08) on 127.0.0.1:5810. Tests the hold-on-miss logic and the
+# logs; NOT a board run, not a result. Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 REMOTE=127.0.0.1:5810.
+# STAGE TAG MODE REF SEED LEAD_S [WEIGHTS]
+h2plumb local_inject150_R1_seed1 px4cl R1 1 0.0 3

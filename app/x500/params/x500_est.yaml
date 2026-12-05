@@ -1,0 +1,81 @@
+# Holybro X500 ESTIMATE (2026-12-02), in the schema of docs/x500/measurement_procedure.md section 12, for PX4 SITL.
+# NOT a measurement of the lab drone: the mass is the user's figure, the inertia is a published measurement of
+# another X500 scaled to that mass, and the propulsion is PX4's own Gazebo model of the X500. Replace each entry by
+# the lab measurement when it exists (measured -> source: measured).
+#   source: user            = stated by the user (2026-12-02)
+#           mdpi2021_scaled = Aerospace 2021, 8(11), 355 ("Development of a 6-DOF Testing Platform for Multirotor
+#                             Flying Vehicles"), Holybro X500 at m = 1.585 kg (Pixhawk, Jetson Nano, RTK GPS,
+#                             RealSense T265): Table 4 (pitch, roll about axes through the CoM; physical pendulum)
+#                             and Table 5 (yaw; bifilar pendulum), each scaled by 2.1 / 1.585 = 1.32492
+#           px4_stock_gz_x500 = PX4 v1.17.0 Tools/simulation/gz/models/x500 and x500_base (PX4's SITL model of
+#                             the Holybro X500 kit; not a thrust-stand measurement of this motor)
+#           derived         = computed by gen_drone_model.py (shown for reference; the generator recomputes it)
+# Inertia scaling: multiplying by the mass ratio assumes the extra 0.515 kg is distributed like the MDPI vehicle's
+# mass. The extra mass here (KV260, its mount, adapters) sits near the centre, so this is an UPPER estimate; the
+# unscaled MDPI values (x500_estlo.yaml) are the LOWER bound. The paper gives no motor, propeller or arm data.
+meta:
+  vehicle: est
+  airframe_ids: {test: 4097, mocap: 4096, note: "4099/4098 are the mockup's; PX4 sources the first airframes/<ID>_* file"}
+  px4_version: {value: v1.17.0, source: pinned, note: "app/x500/docker/pins.env"}
+  px4_params_file: {value: null, source: placeholder}
+airframe:
+  mass_takeoff: {value: 2.1, unit: kg, source: user, from: "user, 2026-12-02: the whole quadrotor is approx. 2.1 kg"}
+  battery: {cells: null, capacity_mAh: null, mass: null, source: placeholder}
+  payload_items: []
+  com_offset: {value: [0.0, 0.0, 0.0], unit: m, frame: FRD_from_frame_centre, source: placeholder,
+               note: "not measured; MDPI gives the CoM only along the yaw axis (302 mm on their rig)"}
+  inertia_diag: {value: [0.026535, 0.024692, 0.036939], unit: kg m^2, about: CoM, source: mdpi2021_scaled,
+                 from: "Ixx = roll 0.020027499 (Table 4), Iyy = pitch 0.018636482 (Table 4), Izz = yaw 0.02788 (Table 5), x 1.32492",
+                 note: "upper estimate (see header); lower bound in x500_estlo.yaml"}
+  # Rotor i = PX4 motor i = CA_ROTOR(i-1) = Gazebo motorNumber i-1: PX4's stock Quad X order (x500_base rotor_0..3).
+  rotor_positions: {value: [[0.174, 0.174, 0.0], [-0.174, -0.174, 0.0], [0.174, -0.174, 0.0], [-0.174, 0.174, 0.0]],
+                    unit: m, frame: FRD_from_CoM, order: px4_quad_x, source: px4_stock_gz_x500,
+                    from: "x500_base rotor_0..3 poses (FLU) (0.174,-0.174), (-0.174,0.174), (0.174,0.174), (-0.174,-0.174); 0.492 m motor-to-motor diagonal"}
+  rotor_directions: {value: [1, 1, -1, -1], note: "+1 = CCW from above", source: px4_stock_gz_x500,
+                     from: "x500 model.sdf turningDirection ccw, ccw, cw, cw"}
+propulsion:
+  motor: {value: "Holybro 2216 KV880", source: user, note: "user, 2026-12-02 (the X500 kit motor, as on the MDPI vehicle). No published thrust table found (searched 2026-12-02): kf, km, omega_max and the lags below stay PX4's gz x500 model until a thrust-stand test"}
+  prop: {value: "1045 (10 x 4.5 in, Holybro T1045 self-locking)", source: user}
+  esc_protocol: null
+  kf: {value: 8.54858e-06, unit: N/(rad/s)^2, source: px4_stock_gz_x500, from: "x500 model.sdf motorConstant"}
+  km_over_kf: {value: 0.016, unit: m, source: px4_stock_gz_x500, from: "x500 model.sdf momentConstant"}
+  omega_max: {value: 1000.0, unit: rad/s, source: px4_stock_gz_x500, from: "x500 model.sdf maxRotVelocity"}
+  thrust_max_per_motor: {value_16v8: null, value_14v8: 8.54858, unit: N, source: derived,
+                         note: "kf omega_max^2 of PX4's model (T/W 1.66 at 2.1 kg)"}
+  motor_tau_up: {value: 0.0125, unit: s, source: px4_stock_gz_x500, from: "x500 model.sdf timeConstantUp"}
+  motor_tau_down: {value: 0.025, unit: s, source: px4_stock_gz_x500, from: "x500 model.sdf timeConstantDown"}
+  rotor_drag_coefficient: {value: 8.06428e-05, source: px4_stock_gz_x500, from: "x500 model.sdf rotorDragCoefficient"}
+  rolling_moment_coefficient: {value: 1.0e-06, source: px4_stock_gz_x500, from: "x500 model.sdf rollingMomentCoefficient"}
+  thrust_curve_file: null
+  thrust_to_weight_14v8: {value: null, source: derived}
+flight:
+  hover_thrust_normalized: {value: null, source: derived, note: "m g / (4 thrust_max_per_motor)"}
+  hover_time_to_landing_voltage: {value: null, unit: s, source: placeholder}
+  vibration_ok: {value: null, note: "", source: placeholder}
+  setpoint_response: {source: placeholder, note: "SITL step table of 2026-12-02"}
+environment:
+  gravity: {value: 9.81, unit: m/s^2, source: sitl_choice, note: "as the mockup"}
+# No px4_tuning block: rate/attitude gains = PX4 stock scaled by the authority ratio (generator); position and
+# velocity loops, rate limits = PX4 stock. (The mockup's slowed loops were for its 50x larger inertia.)
+px4_mocap:
+  note: "SITL only, as sniff_mockup.yaml. Lab values: to confirm with the measured mocap chain (measurement doc section 10)."
+  EKF2_EV_CTRL: {value: 11, source: sitl_choice, note: "horizontal + vertical position + yaw (no EV velocity: mocap gives pose)"}
+  EKF2_HGT_REF: {value: 3, source: sitl_choice, note: "height reference = vision"}
+  EKF2_GPS_CTRL: {value: 0, source: sitl_choice, note: "GPS off (indoor arena)"}
+  EKF2_MAG_TYPE: {value: 5, source: sitl_choice, note: "magnetometer not fused (yaw from mocap)"}
+  SYS_HAS_GPS: {value: 0, source: sitl_choice, note: "no GPS arming checks"}
+  SYS_HAS_MAG: {value: 0, source: sitl_choice, note: "no magnetometer arming checks"}
+  EKF2_EV_DELAY: {value: 10, unit: ms, source: placeholder, note: "PLACEHOLDER_ T_mocap 5 + Wi-Fi base 3 + mean jitter 2 ms (car chain realistic_guess); timestamp_sample = arrival at the companion"}
+  EKF2_EVP_NOISE: {value: 0.01, unit: m, source: sitl_choice, note: "lower bound on the reported position noise (PX4 minimum)"}
+  EKF2_EVA_NOISE: {value: 0.05, unit: rad, source: sitl_choice, note: "lower bound on the reported angle noise (PX4 minimum)"}
+  UXRCE_DDS_SYNCT: {value: 0, source: sitl_choice, note: "no agent-clock offset: DDS timestamps are PX4 lockstep time = Gazebo sim time (checked in the S2 clock check)"}
+sitl:
+  arena_rtf: {value: 0.5, source: sitl_choice, note: "as the S2-S6 runs"}
+link: {port: null, baud: null, odometry_rate_hz: null, rtt_ms: null, source: placeholder}
+kv260_power: {idle_W: null, solve_W: null, peak_W: null, regulator_efficiency: null, source: placeholder}
+mocap: {source: placeholder, note: "S2: from app/rc_car/params/command_chain.yaml (mocap block)"}
+arena:
+  size: {value: [7.0, 8.0], unit: m, source: measured}
+  net_height: {value: 5.0, unit: m, source: measured}
+  geofence_margin: {value: 1.0, unit: m, source: placeholder}
+  max_altitude: {value: 3.0, unit: m, source: placeholder}

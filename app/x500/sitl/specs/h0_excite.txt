@@ -1,0 +1,7 @@
+# H0a (2026-12-04): x500_est identification runs, excite_hi (check_excite_hi.py PASS). Seeds 201-203 identify;
+# 204 is held out for the speed check. Run with MODEL=x500_est_mocap.
+# STAGE TAG MODE REF SEED LEAD_S [WEIGHTS]
+h0 excite_hi_seed201 excite_hi R1 201 0.0
+h0 excite_hi_seed202 excite_hi R1 202 0.0
+h0 excite_hi_seed203 excite_hi R1 203 0.0
+h0 excite_hi_seed204 excite_hi R1 204 0.0

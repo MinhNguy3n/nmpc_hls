@@ -1,0 +1,15 @@
+{
+ "name": "mockup_s5a",
+ "label": "SITL, mockup sniff-drone constants and PX4 tuning (S5a identification; the S5b/S6 solver point)",
+ "gains": {"Kp_xy": 0.5, "Kv_xy": 1.2, "Kd_xy": 0.4, "Kp_z": 1.0, "Kv_z": 4.0, "Kd_z": 0.0},
+ "gains_source": "airframe 4099/4098 S1 tuning (xy); PX4 v1.17 defaults (z)",
+ "tau_xy": 0.530,
+ "tau_source": "identified (S5a), docs/x500/sitl_study_record.md",
+ "v_xy_box": 0.8,
+ "v_z_box": 0.3,
+ "a_xy_max": 9.81,
+ "a_z_up": 4.0,
+ "a_z_dn": 3.0,
+ "v_valid_xy": 0.63,
+ "v_valid_z": 0.2
+}

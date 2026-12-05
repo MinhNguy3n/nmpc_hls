@@ -1,0 +1,24 @@
+Preprocessed diff of the default builds (H1, 2026-12-04T18:58:09+02:00); g++ -E -P, hls_pso.cpp and main_hls_validate.cpp
+trees: WT = this worktree's hw/hls/source (uncommitted PX4CL_CONFIG additions), HEAD = e94c28b, ARC = arc-shared-rollout's hw/hls/source
+SNIFFBOT_CONFIG (C) hls_pso.cpp: WT vs HEAD same, WT vs ARC same (77600 lines, sha256 9651432af06941f4...)
+SNIFFBOT_CONFIG (C) main_hls_validate.cpp: WT vs HEAD same, WT vs ARC same (28066 lines, sha256 0b8885b9a723a2b1...)
+SNIFFBOT_CONFIG -D__SYNTHESIS__ hls_pso.cpp: WT vs HEAD same, WT vs ARC same (70629 lines, sha256 5fc054fe8fea56d0...)
+SNIFFBOT_CONFIG -D__SYNTHESIS__ main_hls_validate.cpp: WT vs HEAD same, WT vs ARC same (68646 lines, sha256 bafb63ec03bd7d09...)
+UNICYCLE_CONFIG (C) hls_pso.cpp: WT vs HEAD same, WT vs ARC same (77418 lines, sha256 c5e2d8e8e7034c65...)
+UNICYCLE_CONFIG (C) main_hls_validate.cpp: WT vs HEAD same, WT vs ARC same (27884 lines, sha256 da5290b7899ef642...)
+UNICYCLE_CONFIG -D__SYNTHESIS__ hls_pso.cpp: WT vs HEAD same, WT vs ARC same (70447 lines, sha256 ab00636c7f861584...)
+UNICYCLE_CONFIG -D__SYNTHESIS__ main_hls_validate.cpp: WT vs HEAD same, WT vs ARC same (68464 lines, sha256 96f5ce919fc28900...)
+BICYCLE_CONFIG (C) hls_pso.cpp: WT vs HEAD same, WT vs ARC same (77418 lines, sha256 98e36f9315548d71...)
+BICYCLE_CONFIG (C) main_hls_validate.cpp: WT vs HEAD same, WT vs ARC same (27884 lines, sha256 b0bf81b4af9c8693...)
+BICYCLE_CONFIG -D__SYNTHESIS__ hls_pso.cpp: WT vs HEAD same, WT vs ARC same (70447 lines, sha256 5a53a1a43a493218...)
+BICYCLE_CONFIG -D__SYNTHESIS__ main_hls_validate.cpp: WT vs HEAD same, WT vs ARC same (68464 lines, sha256 50db4e97fed3c70f...)
+hw/hls/source changes vs HEAD (unchanged by H1):
+   hw/hls/source/include/config.hpp    | 62 +++++++++++++++++++++++++++++++++++++
+   hw/hls/source/include/hls_model.hpp |  2 ++
+   2 files changed, 64 insertions(+)
+   M hw/hls/source/include/config.hpp
+   M hw/hls/source/include/hls_model.hpp
+  ?? hw/hls/source/include/models/hls_px4cl.hpp
+  55e5632d1d547e4730b3fb762031753b65134268d935354857fc12ea6dc4376b  hw/hls/source/include/config.hpp
+  0010f96ee0186f339603b924472935f8c3dbe2836cc4f97ee8725b6d1fc1ceee  hw/hls/source/include/hls_model.hpp
+  b7e07a99a38f933b3091cdf2d1a69449474d5064b0efedd89e164992cb7e269d  hw/hls/source/include/models/hls_px4cl.hpp

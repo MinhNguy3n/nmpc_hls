@@ -1,0 +1,564 @@
+{
+ "label": "GENERATED; SITL only",
+ "params_file": "params/x500_estlo.yaml",
+ "params_sha256": "68f28b9b56707561d734e5b9a790696aa607b9dbffcec6ce3952a26228d6a579",
+ "model": "x500_estlo",
+ "world": "x500_estlo_test",
+ "airframe": "4095_gz_x500_estlo",
+ "derived": {
+  "vehicle": "estlo",
+  "mass": 2.1,
+  "inertia_diag": [
+   0.020027,
+   0.018636,
+   0.02788
+  ],
+  "gravity": 9.81,
+  "rotor_positions_frd": [
+   [
+    0.174,
+    0.174,
+    0.0
+   ],
+   [
+    -0.174,
+    -0.174,
+    0.0
+   ],
+   [
+    0.174,
+    -0.174,
+    0.0
+   ],
+   [
+    -0.174,
+    0.174,
+    0.0
+   ]
+  ],
+  "rotor_directions": [
+   1,
+   1,
+   -1,
+   -1
+  ],
+  "km": 0.016,
+  "omega_max": 1000.0,
+  "tau_up": 0.0125,
+  "tau_down": 0.025,
+  "rotor_drag": 8.06428e-05,
+  "rolling_moment": 1e-06,
+  "f_max": 8.54858,
+  "kf_gz": 8.54858e-06,
+  "hover_thrust_per_rotor": 5.150250000000001,
+  "hover_thrust_normalized": 0.6024684801452406,
+  "hover_omega": 776.1884308241399,
+  "thrust_to_weight": 1.6598378719479634
+ },
+ "sdf_composite": {
+  "mass": 2.099999999999999,
+  "com": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "inertia": [
+   [
+    0.020026999999999996,
+    0.0,
+    0.0
+   ],
+   [
+    0.0,
+    0.018636,
+    0.0
+   ],
+   [
+    0.0,
+    0.0,
+    0.027879999999999995
+   ]
+  ]
+ },
+ "authority_rad_s2_per_unit": {
+  "ours": {
+   "roll": 210.0740093728928,
+   "pitch": 225.75403443394097,
+   "yaw": 19.623713055954077
+  },
+  "stock_x500": {
+   "roll": 253.90327868732805,
+   "pitch": 253.90327868732817,
+   "yaw": 17.884884993325635
+  }
+ },
+ "stock_x500": {
+  "mass": 2.0643076923076915,
+  "inertia": [
+   0.02166666666666667,
+   0.02166666666666667,
+   0.04000000000000001
+  ],
+  "hover_output": 0.7284372327393428,
+  "slope_N_per_unit": 11.178053120828539,
+  "ct_param": 6.5
+ },
+ "gain_ratio_stock_over_ours": {
+  "roll": 1.2086372771447225,
+  "pitch": 1.1246898835007269,
+  "yaw": 0.9113914855119194
+ },
+ "gains": {
+  "MC_ROLLRATE_K": 1.2086372771447225,
+  "MC_ROLLRATE_P": 0.15,
+  "MC_ROLLRATE_I": 0.2,
+  "MC_ROLLRATE_D": 0.003,
+  "MC_ROLL_P": 4.0,
+  "MC_PITCHRATE_K": 1.1246898835007269,
+  "MC_PITCHRATE_P": 0.15,
+  "MC_PITCHRATE_I": 0.2,
+  "MC_PITCHRATE_D": 0.003,
+  "MC_PITCH_P": 4.0,
+  "MC_YAWRATE_K": 0.9113914855119194,
+  "MC_YAWRATE_P": 0.2,
+  "MC_YAWRATE_I": 0.1,
+  "MC_YAW_P": 2.8
+ },
+ "gain_notes": {
+  "ROLL": {
+   "wanted_scale": 1.2086372771447225,
+   "achieved_scale": 1.2086372771447225,
+   "fraction": 1.0,
+   "limits_hit": []
+  },
+  "PITCH": {
+   "wanted_scale": 1.1246898835007269,
+   "achieved_scale": 1.1246898835007269,
+   "fraction": 1.0,
+   "limits_hit": []
+  },
+  "YAW": {
+   "wanted_scale": 0.9113914855119194,
+   "achieved_scale": 0.9113914855119194,
+   "fraction": 1.0,
+   "limits_hit": []
+  }
+ },
+ "params": [
+  {
+   "name": "SIM_GZ_EN",
+   "value": 1,
+   "stock": 1.0,
+   "reason": "Gazebo bridge (as stock)"
+  },
+  {
+   "name": "CA_AIRFRAME",
+   "value": 0,
+   "stock": 0.0,
+   "reason": "multicopter (as stock)"
+  },
+  {
+   "name": "CA_ROTOR_COUNT",
+   "value": 4,
+   "stock": 4.0,
+   "reason": "4 rotors (as stock)"
+  },
+  {
+   "name": "CA_ROTOR0_PX",
+   "value": 0.174,
+   "stock": 0.13,
+   "reason": "rotor 1: position FRD"
+  },
+  {
+   "name": "CA_ROTOR0_PY",
+   "value": 0.174,
+   "stock": 0.22,
+   "reason": "rotor 1: position FRD"
+  },
+  {
+   "name": "CA_ROTOR0_PZ",
+   "value": 0.0,
+   "stock": 0.0,
+   "reason": "rotor 1: position FRD"
+  },
+  {
+   "name": "CA_ROTOR0_KM",
+   "value": 0.016,
+   "stock": 0.05,
+   "reason": "rotor 1: kM, sign = CCW"
+  },
+  {
+   "name": "CA_ROTOR0_CT",
+   "value": 8.54858,
+   "stock": 6.5,
+   "reason": "rotor 1: thrust at full output (f_max)"
+  },
+  {
+   "name": "CA_ROTOR1_PX",
+   "value": -0.174,
+   "stock": -0.13,
+   "reason": "rotor 2: position FRD"
+  },
+  {
+   "name": "CA_ROTOR1_PY",
+   "value": -0.174,
+   "stock": -0.2,
+   "reason": "rotor 2: position FRD"
+  },
+  {
+   "name": "CA_ROTOR1_PZ",
+   "value": 0.0,
+   "stock": 0.0,
+   "reason": "rotor 2: position FRD"
+  },
+  {
+   "name": "CA_ROTOR1_KM",
+   "value": 0.016,
+   "stock": 0.05,
+   "reason": "rotor 2: kM, sign = CCW"
+  },
+  {
+   "name": "CA_ROTOR1_CT",
+   "value": 8.54858,
+   "stock": 6.5,
+   "reason": "rotor 2: thrust at full output (f_max)"
+  },
+  {
+   "name": "CA_ROTOR2_PX",
+   "value": 0.174,
+   "stock": 0.13,
+   "reason": "rotor 3: position FRD"
+  },
+  {
+   "name": "CA_ROTOR2_PY",
+   "value": -0.174,
+   "stock": -0.22,
+   "reason": "rotor 3: position FRD"
+  },
+  {
+   "name": "CA_ROTOR2_PZ",
+   "value": 0.0,
+   "stock": 0.0,
+   "reason": "rotor 3: position FRD"
+  },
+  {
+   "name": "CA_ROTOR2_KM",
+   "value": -0.016,
+   "stock": -0.05,
+   "reason": "rotor 3: kM, sign = CW"
+  },
+  {
+   "name": "CA_ROTOR2_CT",
+   "value": 8.54858,
+   "stock": 6.5,
+   "reason": "rotor 3: thrust at full output (f_max)"
+  },
+  {
+   "name": "CA_ROTOR3_PX",
+   "value": -0.174,
+   "stock": -0.13,
+   "reason": "rotor 4: position FRD"
+  },
+  {
+   "name": "CA_ROTOR3_PY",
+   "value": 0.174,
+   "stock": 0.2,
+   "reason": "rotor 4: position FRD"
+  },
+  {
+   "name": "CA_ROTOR3_PZ",
+   "value": 0.0,
+   "stock": 0.0,
+   "reason": "rotor 4: position FRD"
+  },
+  {
+   "name": "CA_ROTOR3_KM",
+   "value": -0.016,
+   "stock": -0.05,
+   "reason": "rotor 4: kM, sign = CW"
+  },
+  {
+   "name": "CA_ROTOR3_CT",
+   "value": 8.54858,
+   "stock": 6.5,
+   "reason": "rotor 4: thrust at full output (f_max)"
+  },
+  {
+   "name": "SIM_GZ_EC_FUNC1",
+   "value": 101,
+   "stock": 101.0,
+   "reason": "output 1 = Motor 1 (as stock)"
+  },
+  {
+   "name": "SIM_GZ_EC_MIN1",
+   "value": 1,
+   "stock": 150.0,
+   "reason": "1 rad/s, not 0: the gz bridge reports an ESC as armed only when its speed > 0, and PX4 disarms after 300 ms otherwise (fd_esc_arming_failure; 2 of 7 S1 runs with 0). Thrust = k (1 + 999 u)^2: +0.1 % at hover against PX4's model f_max u^2"
+  },
+  {
+   "name": "SIM_GZ_EC_MAX1",
+   "value": 1000.0,
+   "stock": 1000.0,
+   "reason": "omega_max (rad/s)"
+  },
+  {
+   "name": "SIM_GZ_EC_FUNC2",
+   "value": 102,
+   "stock": 102.0,
+   "reason": "output 2 = Motor 2 (as stock)"
+  },
+  {
+   "name": "SIM_GZ_EC_MIN2",
+   "value": 1,
+   "stock": 150.0,
+   "reason": "1 rad/s, not 0: the gz bridge reports an ESC as armed only when its speed > 0, and PX4 disarms after 300 ms otherwise (fd_esc_arming_failure; 2 of 7 S1 runs with 0). Thrust = k (1 + 999 u)^2: +0.1 % at hover against PX4's model f_max u^2"
+  },
+  {
+   "name": "SIM_GZ_EC_MAX2",
+   "value": 1000.0,
+   "stock": 1000.0,
+   "reason": "omega_max (rad/s)"
+  },
+  {
+   "name": "SIM_GZ_EC_FUNC3",
+   "value": 103,
+   "stock": 103.0,
+   "reason": "output 3 = Motor 3 (as stock)"
+  },
+  {
+   "name": "SIM_GZ_EC_MIN3",
+   "value": 1,
+   "stock": 150.0,
+   "reason": "1 rad/s, not 0: the gz bridge reports an ESC as armed only when its speed > 0, and PX4 disarms after 300 ms otherwise (fd_esc_arming_failure; 2 of 7 S1 runs with 0). Thrust = k (1 + 999 u)^2: +0.1 % at hover against PX4's model f_max u^2"
+  },
+  {
+   "name": "SIM_GZ_EC_MAX3",
+   "value": 1000.0,
+   "stock": 1000.0,
+   "reason": "omega_max (rad/s)"
+  },
+  {
+   "name": "SIM_GZ_EC_FUNC4",
+   "value": 104,
+   "stock": 104.0,
+   "reason": "output 4 = Motor 4 (as stock)"
+  },
+  {
+   "name": "SIM_GZ_EC_MIN4",
+   "value": 1,
+   "stock": 150.0,
+   "reason": "1 rad/s, not 0: the gz bridge reports an ESC as armed only when its speed > 0, and PX4 disarms after 300 ms otherwise (fd_esc_arming_failure; 2 of 7 S1 runs with 0). Thrust = k (1 + 999 u)^2: +0.1 % at hover against PX4's model f_max u^2"
+  },
+  {
+   "name": "SIM_GZ_EC_MAX4",
+   "value": 1000.0,
+   "stock": 1000.0,
+   "reason": "omega_max (rad/s)"
+  },
+  {
+   "name": "THR_MDL_FAC",
+   "value": 1.0,
+   "stock": 0.0,
+   "reason": "thrust ~ output^2 (EC_MIN 1 rad/s: within 0.1 % at hover)"
+  },
+  {
+   "name": "MPC_THR_HOVER",
+   "value": 0.6025,
+   "stock": 0.6,
+   "reason": "m g / (4 f_max)"
+  },
+  {
+   "name": "MC_ROLLRATE_P",
+   "value": 0.15,
+   "stock": 0.15,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_ROLLRATE_I",
+   "value": 0.2,
+   "stock": 0.2,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_ROLLRATE_D",
+   "value": 0.003,
+   "stock": 0.003,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_ROLLRATE_K",
+   "value": 1.208637,
+   "stock": 1.0,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_PITCHRATE_P",
+   "value": 0.15,
+   "stock": 0.15,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_PITCHRATE_I",
+   "value": 0.2,
+   "stock": 0.2,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_PITCHRATE_D",
+   "value": 0.003,
+   "stock": 0.003,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_PITCHRATE_K",
+   "value": 1.12469,
+   "stock": 1.0,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_YAWRATE_P",
+   "value": 0.2,
+   "stock": 0.2,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_YAWRATE_I",
+   "value": 0.1,
+   "stock": 0.1,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_YAWRATE_K",
+   "value": 0.911391,
+   "stock": 1.0,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_ROLL_P",
+   "value": 4.0,
+   "stock": 4.0,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_PITCH_P",
+   "value": 4.0,
+   "stock": 4.0,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "MC_YAW_P",
+   "value": 2.8,
+   "stock": 2.8,
+   "reason": "rate/attitude gain for the inertia (initial: stock scaled by authority)"
+  },
+  {
+   "name": "NAV_DLL_ACT",
+   "value": 0,
+   "stock": 2.0,
+   "reason": "SITL: no GCS in the loop (a value > 0 blocks arming). Lab: 3 (Land), to confirm"
+  },
+  {
+   "name": "NAV_RCL_ACT",
+   "value": 3,
+   "stock": 2.0,
+   "reason": "RC loss: Land, not Return. Lab: to confirm"
+  },
+  {
+   "name": "COM_LOW_BAT_ACT",
+   "value": 2,
+   "stock": 3.0,
+   "reason": "low battery: Land, not Return. Lab: to confirm"
+  },
+  {
+   "name": "COM_POS_LOW_ACT",
+   "value": 5,
+   "stock": 3.0,
+   "reason": "low position accuracy: Land, not Return. Lab: to confirm"
+  },
+  {
+   "name": "COM_QC_ACT",
+   "value": 1,
+   "stock": 0.0,
+   "reason": "quad-chute (VTOL only): Land, not Return. Lab: to confirm"
+  },
+  {
+   "name": "RTL_RETURN_ALT",
+   "value": 3.0,
+   "stock": 30.0,
+   "reason": "if Return is ever entered: stay below the 5 m net. Lab: to confirm"
+  },
+  {
+   "name": "RTL_DESCEND_ALT",
+   "value": 2.0,
+   "stock": 10.0,
+   "reason": "as RTL_RETURN_ALT. Lab: to confirm"
+  }
+ ],
+ "arena": {
+  "model": "x500_estlo_mocap",
+  "world": "arena_7x8",
+  "airframe": "4094_gz_x500_estlo_mocap",
+  "extra_params": [
+   {
+    "name": "EKF2_EV_CTRL",
+    "value": 11.0,
+    "stock": 0.0,
+    "reason": "S2 arena (sitl_choice): horizontal + vertical position + yaw (no EV velocity: mocap gives pose)"
+   },
+   {
+    "name": "EKF2_HGT_REF",
+    "value": 3.0,
+    "stock": 1.0,
+    "reason": "S2 arena (sitl_choice): height reference = vision"
+   },
+   {
+    "name": "EKF2_GPS_CTRL",
+    "value": 0.0,
+    "stock": 7.0,
+    "reason": "S2 arena (sitl_choice): GPS off (indoor arena)"
+   },
+   {
+    "name": "EKF2_MAG_TYPE",
+    "value": 5.0,
+    "stock": 0.0,
+    "reason": "S2 arena (sitl_choice): magnetometer not fused (yaw from mocap)"
+   },
+   {
+    "name": "SYS_HAS_GPS",
+    "value": 0.0,
+    "stock": 1.0,
+    "reason": "S2 arena (sitl_choice): no GPS arming checks"
+   },
+   {
+    "name": "SYS_HAS_MAG",
+    "value": 0.0,
+    "stock": 1.0,
+    "reason": "S2 arena (sitl_choice): no magnetometer arming checks"
+   },
+   {
+    "name": "EKF2_EV_DELAY",
+    "value": 10.0,
+    "stock": 0.0,
+    "reason": "S2 arena (placeholder): PLACEHOLDER_ T_mocap 5 + Wi-Fi base 3 + mean jitter 2 ms (car chain realistic_guess); timestamp_sample = arrival at the companion"
+   },
+   {
+    "name": "EKF2_EVP_NOISE",
+    "value": 0.01,
+    "stock": 0.1,
+    "reason": "S2 arena (sitl_choice): lower bound on the reported position noise (PX4 minimum)"
+   },
+   {
+    "name": "EKF2_EVA_NOISE",
+    "value": 0.05,
+    "stock": 0.1,
+    "reason": "S2 arena (sitl_choice): lower bound on the reported angle noise (PX4 minimum)"
+   },
+   {
+    "name": "UXRCE_DDS_SYNCT",
+    "value": 0.0,
+    "stock": 1.0,
+    "reason": "S2 arena (sitl_choice): no agent-clock offset: DDS timestamps are PX4 lockstep time = Gazebo sim time (checked in the S2 clock check)"
+   }
+  ]
+ }
+}

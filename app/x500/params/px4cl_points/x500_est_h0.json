@@ -1,0 +1,22 @@
+{
+ "name": "x500_est_h0",
+ "label": "SITL, x500_est (mass 2.1 kg, MDPI inertia scaled, PX4 gz x500 propulsion), PX4 stock position gains; H0 closed-loop model",
+ "gains": {
+  "Kp_xy": 0.95,
+  "Kv_xy": 1.8,
+  "Kd_xy": 0.2,
+  "Kp_z": 1.0,
+  "Kv_z": 4.0,
+  "Kd_z": 0.0
+ },
+ "gains_source": "PX4 v1.17.0 defaults (multicopter_position_control_gain_params.c): MPC_XY_P 0.95, MPC_XY_VEL_P_ACC 1.8, MPC_XY_VEL_I_ACC 0.4 (not modelled), MPC_XY_VEL_D_ACC 0.2, MPC_Z_P 1.0, MPC_Z_VEL_P_ACC 4.0, MPC_Z_VEL_I_ACC 2.0 (not modelled), MPC_Z_VEL_D_ACC 0; x500_est's airframe 4096/4097 sets none of them (params_effective.txt: MPC_XY_P 0.95, MPC_XY_VEL_P_ACC 1.8)",
+ "tau_xy": 0.2848,
+ "tau_source": "identified (h0_ident.json); tau_z 0.025 s and a_xy_max 11.60 m/s^2 identified but the solver form uses tau_z -> 0 and the physical 9.81",
+ "v_xy_box": 0.7778,
+ "v_z_box": 0.3,
+ "a_xy_max": 9.81,
+ "a_z_up": 4.0,
+ "a_z_dn": 3.0,
+ "v_valid_xy": 1.1,
+ "v_valid_z": 0.2
+}

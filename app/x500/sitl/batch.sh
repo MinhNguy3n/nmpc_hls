@@ -1,0 +1,43 @@
+#!/bin/bash
+# Run arena sessions one after another (host side). SITL only.
+#   app/x500/sitl/batch.sh SPEC_FILE
+# SPEC_FILE: one run per line: STAGE TAG MODE REF SEED LEAD_S [WEIGHTS]   (# comments allowed)
+# MODEL (env, 2026-12-02): the arena model for every run of the batch; default x500_sniff_mocap (the mockup).
+# PX4CL_POINT (env, 2026-12-04): the PX4CL model point for px4cl runs; default mockup_s5a (S5b/S6).
+# REMOTE (env, 2026-12-05, H2): HOST:PORT of px4cl_server.py on the KV260; px4cl runs then solve on the board (HIL).
+# Before each run: wait until (1) no container named nmpc-px4 exists at all (also one still being removed) and
+# (2) no Vivado/Vitis/xsim/csim process runs (bracketed patterns: they cannot match this script or pgrep itself).
+# A run whose folder already holds arena.json is skipped (resume). A run that produced no arena.json (refused before
+# start) is retried after the wait, up to 3 times; every attempt is logged.
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+RUN=$HERE/../docker/run_px4.sh
+LOGS=$HOME/nmpc_sim/logs/x500_sitl
+SPEC=${1:?spec file}
+
+wait_clear() {
+  local n=0
+  while true; do
+    if docker ps -a --format '{{.Names}}' | grep -qx nmpc-px4; then n=0
+    elif pgrep -f '[v]ivado|[v]itis|[x]sim|[c]sim' >/dev/null; then n=0
+    else n=$((n + 1)); fi
+    [ "$n" -ge 2 ] && return 0
+    sleep 15
+  done
+}
+
+grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHTS; do
+  WEIGHTS=${WEIGHTS:-1}
+  if ls -d "$LOGS/${STAGE}_${TAG}"_*/arena.json >/dev/null 2>&1; then
+    echo "skip $STAGE $TAG (done)"; continue
+  fi
+  for attempt in 1 2 3; do
+    wait_clear
+    echo "=== $(date +%H:%M:%S) $STAGE $TAG mode $MODE ref $REF seed $SEED lead $LEAD (attempt $attempt)"
+    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
+      | grep -E "done:|exit code|already running|job is running|not found" | cut -c1-240
+    if ls -d "$LOGS/${STAGE}_${TAG}"_*/arena.json >/dev/null 2>&1; then break; fi
+    echo "    no arena.json: not started or aborted; retrying after the wait"
+  done
+done
+echo "batch done $(date +%H:%M:%S)"
