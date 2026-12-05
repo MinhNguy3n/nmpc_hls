@@ -1,0 +1,20 @@
+# (c) tuning (2026-12-05): C0-C4 (analyze_c.SETS), R1, seeds 121-123, 15 runs. du_max_xy normalized with the
+# x500_est_h0 box (0.778 m/s = 100): C0/C3 12.5 (0.0972 m/s per stage, as now; W8), C1/C4 25.714 (0.2; W13),
+# C2 51.429 (0.4; W14); C3/C4 with the reference start (REFSTART 1 = arena_node --ref-start).
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 (binaries: build_px4cl.py --w 8 13 14 --point x500_est_h0).
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART
+c tune_C0_R1_seed121 px4cl R1 121 0.0 8 0
+c tune_C1_R1_seed121 px4cl R1 121 0.0 13 0
+c tune_C2_R1_seed121 px4cl R1 121 0.0 14 0
+c tune_C3_R1_seed121 px4cl R1 121 0.0 8 1
+c tune_C4_R1_seed121 px4cl R1 121 0.0 13 1
+c tune_C0_R1_seed122 px4cl R1 122 0.0 8 0
+c tune_C1_R1_seed122 px4cl R1 122 0.0 13 0
+c tune_C2_R1_seed122 px4cl R1 122 0.0 14 0
+c tune_C3_R1_seed122 px4cl R1 122 0.0 8 1
+c tune_C4_R1_seed122 px4cl R1 122 0.0 13 1
+c tune_C0_R1_seed123 px4cl R1 123 0.0 8 0
+c tune_C1_R1_seed123 px4cl R1 123 0.0 13 0
+c tune_C2_R1_seed123 px4cl R1 123 0.0 14 0
+c tune_C3_R1_seed123 px4cl R1 123 0.0 8 1
+c tune_C4_R1_seed123 px4cl R1 123 0.0 13 1

@@ -57,7 +57,13 @@ O2_SETS = {
     10: ("T3", (1, 1, 1), (100, 100, 100), 0.0, 0.9749),
     11: ("T4'", (3, 3, 3), (30, 30, 30), 0.0, 0.9749),    # replaces T4 (R = 1 LSB), user's change 2026-12-05
     12: ("T5", (1, 1, 3), (30, 30, 90), 0.0, 0.9749),
+    # (c), the rate-window study (handoff 2026-12-05-claude-to-claude-x500-go-s-and-c.md section 3): T1 with a wider x/y
+    # du_max (normalized with the x500_est_h0 box 0.778 m/s = 100): 0.2 m/s per stage = 25.714, 0.4 = 51.429. C0 and C3
+    # use W8 (T1, du_max 12.5 = 0.0972 m/s per stage, as now); C4 uses W13 with the node's reference start.
+    13: ("C1/C4", (1, 1, 1), (30, 30, 30), 0.0, 0.9749, 25.714),
+    14: ("C2", (1, 1, 1), (30, 30, 30), 0.0, 0.9749, 51.429),
 }
+DU_XY_DEFAULT = 12.5
 
 
 def o2_config(text: bytes) -> bytes:
@@ -67,9 +73,14 @@ def o2_config(text: bytes) -> bytes:
     if text.count(anchor) != 1:
         raise ValueError("config.hpp: PX4CL_W default not found")
     box = [b"    #if PX4CL_W == %d" % w if i == 0 else b"    #elif PX4CL_W == %d" % w for i, w in enumerate(O2_SETS)]
-    box = nl.join(f"{b.decode()}{nl.decode()}    #define PX4CL_AXY_BOX {v[4]}".encode() for b, v in zip(box, O2_SETS.values()))
+    box = nl.join(f"{b.decode()}{nl.decode()}    #define PX4CL_AXY_BOX {v[4]}{nl.decode()}    #define PX4CL_DU_XY "
+                  f"{v[5] if len(v) > 5 else DU_XY_DEFAULT}".encode() for b, v in zip(box, O2_SETS.values()))
     text = text.replace(anchor, anchor + box + nl + b"    #else" + nl + b"    #define PX4CL_AXY_BOX 1.2233" + nl
-                        + b"    #endif" + nl)
+                        + f"    #define PX4CL_DU_XY {DU_XY_DEFAULT}".encode() + nl + b"    #endif" + nl)
+    du = b"    const _hw_top_real  _du_max[] =  {12.5, 12.5, 16.6666667};"
+    if text.count(du) != 1:
+        raise ValueError("config.hpp: the PX4CL _du_max line was not found exactly once")
+    text = text.replace(du, b"    const _hw_top_real  _du_max[] =  {PX4CL_DU_XY, PX4CL_DU_XY, 16.6666667};")
     for old, new in ((b" 1.2233, 1.2233,", b" PX4CL_AXY_BOX, PX4CL_AXY_BOX,"),
                      (b" -1.2233, -1.2233,", b" -PX4CL_AXY_BOX, -PX4CL_AXY_BOX,")):
         if text.count(old) != 1:
@@ -79,7 +90,7 @@ def o2_config(text: bytes) -> bytes:
     i = text.index(last)
     j = text.index(b"#endif", i)
     blocks = b""
-    for w, (name, q, qf, r, _) in O2_SETS.items():
+    for w, (name, q, qf, r, *_rest) in O2_SETS.items():
         blocks += (b"#elif PX4CL_W == %d" % w + nl
                    + f"    // option 2 {name}".encode() + nl
                    + f"    const _hw_top_real  _Q[] =  {{{q[0]}, {q[1]}, {q[2]}, 0, 0, 0, 0, 0, 0, 0, 0, 0}};".encode() + nl

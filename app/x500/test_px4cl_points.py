@@ -179,11 +179,46 @@ def test_o2_sets_carry_the_preregistered_weights_and_box(tmp_path):
     import re
     import build_px4cl as BP
     patched = BP.o2_config((BP.SRC / "include/config.hpp").read_bytes())
-    for w, (name, q, qf, r, box) in BP.O2_SETS.items():
+    for w, (name, q, qf, r, box, *du) in BP.O2_SETS.items():
         pp = _cfg_block(_preprocess(patched, w, tmp_path))
+        dux = du[0] if du else BP.DU_XY_DEFAULT
+        dm = [float(v) for v in re.search(r"_du_max\[\] =\s*\{([^}]*)\}", pp).group(1).split(",")]
+        assert dm == [dux, dux, 16.6666667], name
         nums = lambda key: [float(v) for v in re.search(key + r"\[\] =\s*\{([^}]*)\}", pp).group(1).split(",")]  # noqa: E731
         assert nums("_Q")[:3] == list(q) and nums("_Qf")[:3] == list(qf) and nums("_R") == [r] * 3, name
         up = re.search(r"_state_upper_limits\[[^\]]*\] =\s*\{([^}]*)\}", pp).group(1).replace(" ", "").split(",")
         lo = re.search(r"_state_lower_limits\[[^\]]*\] =\s*\{([^}]*)\}", pp).group(1).replace(" ", "").split(",")
         assert [float(v) for v in up[6:8]] == [box, box] and [float(v) for v in lo[6:8]] == [-box, -box], name
     assert BP.O2_SETS[11][0] == "T4'" and BP.O2_SETS[11][1] == (3, 3, 3) and BP.O2_SETS[11][3] == 0.0
+
+
+def test_c_sets_widen_only_the_xy_rate_window():
+    import build_px4cl as BP
+    assert BP.O2_SETS[13][5] == 25.714 and BP.O2_SETS[14][5] == 51.429            # 0.2 / 0.4 m/s per stage at 0.778 = 100
+    for w in (13, 14):
+        assert BP.O2_SETS[w][1:5] == BP.O2_SETS[8][1:5]                            # T1's weights and 8 deg box
+    assert abs(BP.O2_SETS[13][5] * 0.7778 / 100 - 0.2) < 1e-3 and abs(BP.O2_SETS[14][5] * 0.7778 / 100 - 0.4) < 1e-3
+
+
+def test_ref_start_flag_defaults_off_and_centres_the_first_window_on_the_reference(tmp_path):
+    import sys
+    from pathlib import Path
+    import numpy as np
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "sitl"))
+    import arena_node as A
+    import planner_cl as PC
+    import references as REF
+    PC.use_point("x500_est_h0")
+    for ref in REF.NAMES:
+        u = A.ref_start_u(ref)
+        v = REF.ref_at(ref, 0.0, "tangent").v
+        assert np.allclose(u * PC.M.U_SCALE, np.clip(v, -0.7778, 0.7778), atol=1e-6) and np.all(np.abs(u) <= 100)
+    seen = {}
+    real_run = A.run
+    A.run = lambda a: seen.setdefault("a", a) and 0
+    try:
+        A.main(["--mode", "px4cl", "--out", str(tmp_path / "o")])
+        assert seen["a"].ref_start is False
+        A.main(["--mode", "px4cl", "--ref-start", "--out", str(tmp_path / "o")])
+    finally:
+        A.run = real_run

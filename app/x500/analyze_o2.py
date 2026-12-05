@@ -42,7 +42,7 @@ import references as REF  # noqa: E402
 LOGS = A5.LOGS
 LABEL = ("SIL: x500_est (PX4 v1.17 SITL + Gazebo), PX4CL point x500_est_h0, float C model, charged delay as H0 "
          "(engine_10x40 distribution + 4 ms); option 2 re-tuning")
-SETS = {name: w for w, (name, *_rest) in BP.O2_SETS.items()}          # "T0" -> 7, ...
+SETS = {name: w for w, (name, *_rest) in BP.O2_SETS.items() if 7 <= w <= 12}   # option 2 only: "T0" -> 7, ...
 SELECTABLE = ("T1", "T2", "T3", "T4'", "T5")
 ORDER = ("T1", "T2", "T3", "T5", "T4'")                               # simplicity order (T4' last, user's change)
 TUNE_SEEDS = (111, 112, 113)

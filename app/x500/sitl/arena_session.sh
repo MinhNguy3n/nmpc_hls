@@ -22,6 +22,7 @@ STALL_S=${STALL_S:-1.0}
 LEAD=${LEAD:-0.0}
 WEIGHTS=${WEIGHTS:-1}
 PX4CL_POINT=${PX4CL_POINT:-mockup_s5a}   # H0 (2026-12-04): the PX4CL model point (params/px4cl_points)
+REF_START=${REF_START:-0}                # (c) 2026-12-05: 1 = --ref-start (C3/C4)
 REMOTE=${REMOTE:-}                       # H2 (2026-12-05): HOST:PORT of the KV260 solve server (px4cl mode = HIL)
 TAG=${TAG:-${MODE}_${REF}_seed${SEED}}
 OUT=~/logs/x500_sitl/${STAGE:-s2}_${TAG}_$(date +%Y%m%d_%H%M%S)
@@ -70,7 +71,7 @@ MOCAP_PID=$!
 PIDS+=($MOCAP_PID)
 python3 -u -B "$HERE/arena_node.py" --mode "$MODE" --ref "$REF" --yaw-mode "$YAW_MODE" --seed "$SEED" \
   --solver "$SOLVER" --charge-mode "$CHARGE" --duration "$DURATION" --stall-at "$STALL_AT" --stall-s "$STALL_S" --lead "$LEAD" --weights "$WEIGHTS" --px4cl-point "$PX4CL_POINT" \
-  --gt-topic "$GT" --out "$OUT" ${REMOTE:+--remote "$REMOTE"} 2>&1 | tee "$OUT/arena.log" \
+  --gt-topic "$GT" --out "$OUT" ${REMOTE:+--remote "$REMOTE"} $([ "${REF_START:-0}" = 1 ] && echo --ref-start) 2>&1 | tee "$OUT/arena.log" \
   | grep -E "phase|supervisor|done|axis|cut|HIL|\{\"result"
 rc=${PIPESTATUS[0]}
 kill -INT $MOCAP_PID 2>/dev/null; sleep 2

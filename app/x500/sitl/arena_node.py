@@ -221,6 +221,12 @@ def start_pose(mode: str, ref: str, yaw_mode: str):
     return np.array([0.0, 0.0, 1.5]), math.pi / 2
 
 
+def ref_start_u(ref: str, yaw_mode: str = "tangent") -> np.ndarray:
+    """(c) C3/C4 (2026-12-05): the reference's start velocity in normalized controls, clipped to the box (+-100): the
+    first plan's rate window is centred on it instead of on 0 (u_curr at rest). Only used with --ref-start."""
+    return np.clip(np.asarray(REF.ref_at(ref, 0.0, yaw_mode).v, float) / PC.M.U_SCALE, -100.0, 100.0)
+
+
 def run(a) -> int:
     import rclpy
     from rclpy.node import Node
@@ -304,6 +310,8 @@ def run(a) -> int:
                     self.solver = (PC.Solver(PC.solver_binary(a.weights), a.seed) if cl
                                    else PL.Solver(PL.solver_binary(a.solver), a.seed))
                 self.seq = PLM.PlanSequencer()
+                if cl and a.ref_start:                # (c) C3/C4: the first plan's window centred on the reference start
+                    self.seq.u_curr = ref_start_u(a.ref, a.yaw_mode)
                 self.worker = threading.Thread(target=self.work, daemon=True)
                 self.worker.start()
                 self.create_timer(TS, self.tick)
@@ -682,7 +690,7 @@ def run(a) -> int:
                 "solver": (f"board {a.remote}" if node.hil else a.solver) if nmpc else None,
                 "weights": a.weights if cl else None,
                 "nu": PLM.NU if cl else 4, "charge_mode": a.charge_mode if nmpc else None,
-                "lead": a.lead, "stall": [a.stall_at, a.stall_s], "start": [*p_start, yaw_start], "active_s": active_s,
+                "lead": a.lead, "stall": [a.stall_at, a.stall_s], "ref_start": bool(a.ref_start), "start": [*p_start, yaw_start], "active_s": active_s,
                 "result": node.result, "supervisor": {"failed": node.sup.failed, "reasons": node.sup.reasons,
                                                       "counts": node.sup.counts,
                                                       "min_fence_margin": node.sup.min_fence_margin,
@@ -751,6 +759,8 @@ def main(argv=None) -> int:
     ap.add_argument("--gt-topic", default="/model/x500_sniff_mocap_0/odometry_gt")
     ap.add_argument("--wall-limit", type=float, default=900.0)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--ref-start", action="store_true",
+                    help="(c) C3/C4, px4cl mode: u_curr of the first solve = the reference's start velocity (default: 0)")
     ap.add_argument("--remote", default=None, help="HIL (px4cl mode): HOST:PORT of px4cl_server.py on the KV260")
     ap.add_argument("--remote-deadline", type=float, default=0.05, help="HIL: s (wall) per solve; later = miss")
     ap.add_argument("--hil-max-consecutive", type=int, default=3, help="HIL: consecutive misses that end the trial")
@@ -758,6 +768,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.remote and a.mode != "px4cl":
         ap.error("--remote needs --mode px4cl")
+    if a.ref_start and a.mode != "px4cl":
+        ap.error("--ref-start needs --mode px4cl")
     Path(a.out).mkdir(parents=True, exist_ok=True)
     return run(a)
 

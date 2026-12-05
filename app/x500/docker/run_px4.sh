@@ -67,7 +67,7 @@ arena)
     -e SEED="${SEED:-1}" -e SOLVER="${SOLVER:-float}" -e CHARGE="${CHARGE:-board_distribution}" \
     -e DURATION="${DURATION:-60}" -e STALL_AT="${STALL_AT:-0}" -e STALL_S="${STALL_S:-1.0}" -e TAG="${TAG:-}" \
     -e LEAD="${LEAD:-0.0}" -e STAGE="${STAGE:-s2}" -e WEIGHTS="${WEIGHTS:-1}" -e MODEL="${MODEL:-x500_sniff_mocap}" \
-    -e PX4CL_POINT="${PX4CL_POINT:-mockup_s5a}" -e REMOTE="${REMOTE:-}" \
+    -e PX4CL_POINT="${PX4CL_POINT:-mockup_s5a}" -e REMOTE="${REMOTE:-}" -e REF_START="${REF_START:-0}" \
     "$IMAGE" bash /home/ubuntu/nmpc_hls/app/x500/sitl/arena_session.sh
   ;;
 stock-check)
