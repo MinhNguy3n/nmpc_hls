@@ -5,3 +5,5 @@ hls_build/
 cosim/c/
 cosim/run_*/
 cosim/failed_*/
+grng/ref_gen
+grng/skip_gen

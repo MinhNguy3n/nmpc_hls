@@ -46,14 +46,28 @@ _CLAMP_DISC = ("    n2 = cx * cx + cy * cy;", "    if (n2 > a_xy_max_sq) {", "  
                "        cx = cx * scale;", "        cy = cy * scale;", "    }")
 
 
-def _tag(point: str, clamp: str, evaluator: str = "deployed") -> str:
+RNGS = ("crand", "hw")
+# G2 (2026-12-05): rng "hw" = the PL's generator in place of C rand(): -DSYNTH_RAND makes hls_pso.cpp's rand_real() draw
+# from pseudoRand_gen<_pso_hw_real> (hls_pseudorand.hpp; _pso_hw_real is rand_wrapper's own output type
+# ap_fixed<32,17,AP_RND_INF,AP_SAT_SYM}, so the values are bit-identical to the PL stream, app/x500/g_rng.py). In the
+# isolated header copy only, the generator's constructor skips GRNG_SKIP draws (environment) = solves since programming
+# x 60 750, so one binary serves any starting offset.
+_RNG_CTOR = "pseudoRand_gen()\n{}"
+_RNG_CTOR_SKIP = ("pseudoRand_gen()\n{\n    const char *skip = getenv(\"GRNG_SKIP\");  // G2 header copy only\n"
+                  "    for (unsigned long n = skip ? strtoul(skip, 0, 10) : 0; n > 0; n--) {\n"
+                  "        this->aux_rand_num();\n"
+                  "        if (this->core_index < __pseudoRand_mem_size-1) this->core_index++;\n"
+                  "        else { this->core_index = 0; flag = !flag; }\n    }\n}")
+
+
+def _tag(point: str, clamp: str, evaluator: str = "deployed", rng: str = "crand") -> str:
     return (("" if point == DEFAULT_POINT else f"_{point}") + ("" if clamp == "disc" else f"_{clamp}")
-            + ("" if evaluator == "deployed" else f"_{evaluator}"))
+            + ("" if evaluator == "deployed" else f"_{evaluator}") + ("" if rng == "crand" else f"_{rng}rng"))
 
 
 def binary(w: int, half: bool = False, point: str = DEFAULT_POINT, clamp: str = "disc",
-           evaluator: str = "deployed") -> Path:
-    return BUILD / f"validate_{'half' if half else 'float'}_px4cl_W{w}_maxiter40_n_S10{_tag(point, clamp, evaluator)}"
+           evaluator: str = "deployed", rng: str = "crand") -> Path:
+    return BUILD / f"validate_{'half' if half else 'float'}_px4cl_W{w}_maxiter40_n_S10{_tag(point, clamp, evaluator, rng)}"
 
 
 def model_header(point: str, clamp: str) -> bytes:
@@ -164,11 +178,13 @@ def patch_header(text: str, d: dict) -> str:
 
 
 def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: str = DEFAULT_POINT,
-          clamp: str = "disc", evaluator: str = "deployed") -> Path:
-    if clamp not in CLAMPS or evaluator not in EVALUATORS:
-        raise ValueError(f"clamp {clamp!r} / evaluator {evaluator!r}")
+          clamp: str = "disc", evaluator: str = "deployed", rng: str = "crand") -> Path:
+    if clamp not in CLAMPS or evaluator not in EVALUATORS or rng not in RNGS:
+        raise ValueError(f"clamp {clamp!r} / evaluator {evaluator!r} / rng {rng!r}")
+    if rng == "hw" and evaluator != "deployed":
+        raise ValueError("rng hw is built with the deployed evaluator only")
     BUILD.mkdir(parents=True, exist_ok=True)
-    tag = _tag(point, clamp, evaluator)
+    tag = _tag(point, clamp, evaluator, rng)
     if evaluator == "engine":
         _, inc = engine_headers(BUILD / f"engine_px4cl{'_half' if half else ''}_n_S{n_s}_maxiter{maxiter}{tag}",
                                 point, clamp, n_s, maxiter)
@@ -178,6 +194,12 @@ def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: s
         shutil.copytree(SRC / "include", inc)
         (inc / "models/hls_px4cl.hpp").write_bytes(model_header(point, clamp))
         _set_sizes(inc / "config.hpp", n_s, maxiter)
+        if rng == "hw":
+            hp = inc / "hls_pseudorand.hpp"
+            text = hp.read_bytes().decode().replace("\r\n", "\n")
+            if text.count(_RNG_CTOR) != 1:
+                raise ValueError("hls_pseudorand.hpp: constructor not found")
+            hp.write_text(text.replace(_RNG_CTOR, _RNG_CTOR_SKIP).replace("#include <iomanip>", "#include <iomanip>\n#include <cstdlib>", 1))
     flags, libs = [], []
     if half:
         for name in ("hls_system.hpp", "models/hls_px4cl.hpp"):
@@ -186,11 +208,12 @@ def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: s
         flags = ["-DHW_ARITH_CSIM", "-DUSE_FAST_SIN_COS", "-DHW_MODEL_HALF_CSIM"]
         fpo = XILINX / "lnx64/tools/fpo_v7_1"
         libs = [f"-L{fpo}", "-lIp_floating_point_v7_1_bitacc_cmodel", "-Wl,--disable-new-dtags", f"-Wl,-rpath,{fpo}"]
-    out = binary(w, half, point, clamp, evaluator)
+    out = binary(w, half, point, clamp, evaluator, rng)
     sources = [SRC / "src" / f for f in ("main_hls_validate.cpp", "hls_pso.cpp", "aux_functions.cpp",
                                           "hls_nonlinear_solver.cpp")]
     base = ["g++", "-std=c++11", "-O0", "-w", "-D__VITIS__", "-DPSO_CONFIG", "-DPX4CL_CONFIG", f"-DPX4CL_W={w}",
-            "-DPROTO_II=8", f"-I{inc}", f"-I{inc / 'models'}", f"-I{XILINX / 'Vitis/include'}", *flags]
+            "-DPROTO_II=8", f"-I{inc}", f"-I{inc / 'models'}", f"-I{XILINX / 'Vitis/include'}", *flags,
+            *(["-DSYNTH_RAND"] if rng == "hw" else [])]
     if evaluator == "deployed":
         subprocess.run([*base, "-o", str(out), *map(str, sources), *libs], check=True)
         return out
@@ -226,6 +249,7 @@ def main(argv=None) -> int:
     ap.add_argument("--point", default=DEFAULT_POINT)
     ap.add_argument("--clamp", default="disc", choices=CLAMPS)
     ap.add_argument("--evaluator", default="deployed", choices=EVALUATORS)
+    ap.add_argument("--rng", default="crand", choices=RNGS, help="G2: hw = the PL generator (SYNTH_RAND, GRNG_SKIP)")
     ap.add_argument("--engine-headers", metavar="OUT", default=None,
                     help="only write the board engine's header sets (cfg/, eval/) under OUT (clamp axis, 10 x 40)")
     a = ap.parse_args(argv)
@@ -234,7 +258,7 @@ def main(argv=None) -> int:
             print(d)
         return 0
     for w in a.w:
-        print(build(w, half=a.half, point=a.point, clamp=a.clamp, evaluator=a.evaluator))
+        print(build(w, half=a.half, point=a.point, clamp=a.clamp, evaluator=a.evaluator, rng=a.rng))
     return 0
 
 
