@@ -310,7 +310,12 @@ def run(a) -> int:
                 if self.hil:
                     host, port = a.remote.rsplit(":", 1)
                     self.solver = HL.RemoteSolver(host, int(port), a.seed, timeout_s=a.remote_deadline)
-                    self.event(f"HIL: solver {a.remote}, backend {self.solver.backend}, config {self.solver.config}")
+                    self.event(f"HIL: solver {a.remote}, backend {self.solver.backend}, model {self.solver.model}, "
+                               f"config {self.solver.config}")
+                    if a.remote_model and self.solver.model != a.remote_model:   # W8 HIL: the board must run W8
+                        self.solver.close()
+                        raise SystemExit(f"HIL: the server reports model={self.solver.model}, not {a.remote_model}: "
+                                         "refusing to run")
                 else:
                     self.solver = (PC.Solver(PC.solver_binary(a.weights), a.seed) if cl
                                    else PL.Solver(PL.solver_binary(a.solver), a.seed))
@@ -788,7 +793,8 @@ def hil_summary(node, a) -> dict:
     ticks = max(node.k, 1)
     n_miss = len(node.hil_missed)
     return {"label": "HIL engineering (KV260 board solver over TCP; no tracking claim)", "remote": a.remote,
-            "backend": node.solver.backend, "config": node.solver.config, "deadline_ms": 1e3 * a.remote_deadline,
+            "backend": node.solver.backend, "model": node.solver.model, "expected_model": a.remote_model,
+            "config": node.solver.config, "deadline_ms": 1e3 * a.remote_deadline,
             "ticks": node.k, "missed_ticks": n_miss, "timeouts": node.hil_timeouts, "late_after_t_apply": node.hil_late,
             "max_consecutive_missed": node.hil_max_consec, "miss_frac": n_miss / ticks,
             "limits": {"max_consecutive": a.hil_max_consecutive, "max_miss_frac": a.hil_max_miss_frac},
@@ -821,12 +827,16 @@ def main(argv=None) -> int:
     ap.add_argument("--ref-start", action="store_true",
                     help="(c) C3/C4, px4cl mode: u_curr of the first solve = the reference's start velocity (default: 0)")
     ap.add_argument("--remote", default=None, help="HIL (px4cl mode): HOST:PORT of px4cl_server.py on the KV260")
+    ap.add_argument("--remote-model", default=None,
+                    help="HIL: refuse to run unless the server reports this model= (e.g. px4cl_x500_est_h0_W8_axis)")
     ap.add_argument("--remote-deadline", type=float, default=0.05, help="HIL: s (wall) per solve; later = miss")
     ap.add_argument("--hil-max-consecutive", type=int, default=3, help="HIL: consecutive misses that end the trial")
     ap.add_argument("--hil-max-miss-frac", type=float, default=0.01, help="HIL: missed-tick fraction = link failure")
     a = ap.parse_args(argv)
     if a.remote and a.mode != "px4cl":
         ap.error("--remote needs --mode px4cl")
+    if a.remote_model and not a.remote:
+        ap.error("--remote-model needs --remote")
     if a.ref_start and a.mode != "px4cl":
         ap.error("--ref-start needs --mode px4cl")
     if a.state_est != "node" and a.mode != "px4cl":

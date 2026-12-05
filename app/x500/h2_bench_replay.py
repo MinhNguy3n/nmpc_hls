@@ -28,6 +28,10 @@ Also reported, not part of the rule:
 and rule on overlay-px4cl-w8: 100 records (RNG seed 2026) from C3's (c) evaluation runs (c_eval_C3_*), the W8
 binaries, reference w8_arith_check_px4cl.json (arith_check_px4cl.py --w8), output w8_bench_replay.json. The server
 must report model=px4cl_x500_est_h0_W8_axis (the overlay's manifest), or nothing is sent.
+
+Edge flips (2026-12-05, go-hil-w8-c3n section 3): every record now saves the board plan u, and the consistency check
+is also scored by bench_flags.py ("consistency_edge_rule": within / edge flips / other flags; passes if no other
+flag). The original 1 % summary ("implementation_consistency") is kept as before.
 """
 
 from __future__ import annotations
@@ -44,6 +48,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import arith_check as AC  # noqa: E402
 import arith_check_px4cl as AP  # noqa: E402
+import bench_flags as BF  # noqa: E402
 import build_px4cl as BP  # noqa: E402
 import hil_link as HL  # noqa: E402
 import px4cl_model as M  # noqa: E402
@@ -94,6 +99,7 @@ def main(argv=None) -> int:
     if [(s["run"], s["k"]) for s in samples] != [(r["run"], r["k"]) for r in h1[:len(samples)]]:
         raise SystemExit(f"the sampled records differ from {ref_file.name}: not the same inputs")
 
+    box = BP.O2_SETS[w][4] if w in BP.O2_SETS else 1.2233   # the a_x/a_y box of the build's weights
     rs = HL.RemoteSolver(a.host, a.port, seed=1, timeout_s=a.timeout)
     print(f"server backend {rs.backend}, model {rs.model}, config {rs.config}; {len(samples)} records", flush=True)
     if model and rs.model != model:
@@ -120,7 +126,9 @@ def main(argv=None) -> int:
                "d_cost_ff": r1["d_cost_ff"],
                "d_sp_bf": d("float", "v0", v0), "d_sp_bh": d("half", "v0", v0), "d_sp_ff": r1["d_sp_ff"],
                "d_p25_bf": d("float", "p25", p25), "d_p25_ff": r1["d_p25_ff"],
-               "impl_abs": abs(J_hw - jh), "impl_rel": abs(J_hw - jh) / max(abs(jh), 1e-9)}
+               "impl_abs": abs(J_hw - jh), "impl_rel": abs(J_hw - jh) / max(abs(jh), 1e-9),
+               "u": np.asarray(u).ravel().tolist(),
+               "edge_rule": BF.check_plan(half, s["x"], xref, u, J_hw, box, J_half=jh)}
         recs.append(rec)
         print(f"{i + 1}/{len(samples)} {time.time() - t0:.0f} s  J_hw {J_hw:.4f} J_half(b) {jh:.4f}  d_cost bf "
               f"{rec['d_cost_bf']:.4f} ff {rec['d_cost_ff']:.4f}  d_v0 bf {1e3 * rec['d_sp_bf']:.1f} ff "
@@ -147,11 +155,13 @@ def main(argv=None) -> int:
                                           "median_rel": float(np.median(col("impl_rel"))),
                                           "max_rel": float(np.max(col("impl_rel"))),
                                           "flag_rel": REL_FLAG, "flagged": flagged},
+           "consistency_edge_rule": {**BF.summary(col("edge_rule")), "box": box},
            "max_abs_u": float(np.max(col("max_abs_u"))), "timing_these_solves": timing,
            "wall_s": time.time() - t0, "records": recs}
     Path(a.out).write_text(json.dumps(res, indent=1, default=float))
     print(json.dumps({k: res[k] for k in ("n", "server", "vs_float", "within_pso_noise_vs_float", "vs_half",
-                                          "within_pso_noise_vs_half", "implementation_consistency", "max_abs_u",
+                                          "within_pso_noise_vs_half", "implementation_consistency",
+                                          "consistency_edge_rule", "max_abs_u",
                                           "timing_these_solves")}, indent=1, default=float))
     return 0
 

@@ -1,0 +1,6 @@
+# HIL W8 + C3N plumbing run (go-hil-w8-c3n section 2): HIL C3N, R1, seed 6. Must be complete, 0 missed
+# ticks, the W8 model reported, N2b on every tick with 0 fallbacks (analyze_hil_w8.py plumb).
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 REMOTE=10.42.0.29:5760 REMOTE_MODEL=px4cl_x500_est_h0_W8_axis, with the board
+# serving overlay-px4cl-w8, the 6C unpowered or TELEM2 unplugged, no uXRCE-DDS agent on the board.
+# STAGE TAG MODE REF SEED LEAD_S [WEIGHTS REFSTART STATEEST]
+hilw8 c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b

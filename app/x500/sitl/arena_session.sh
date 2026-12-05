@@ -25,6 +25,8 @@ PX4CL_POINT=${PX4CL_POINT:-mockup_s5a}   # H0 (2026-12-04): the PX4CL model poin
 REF_START=${REF_START:-0}                # (c) 2026-12-05: 1 = --ref-start (C3/C4)
 STATE_EST=${STATE_EST:-node}             # N1 2026-12-05: node | n2b (px4cl mode)
 REMOTE=${REMOTE:-}                       # H2 (2026-12-05): HOST:PORT of the KV260 solve server (px4cl mode = HIL)
+# W8 HIL (2026-12-05): REMOTE is passed to px4cl runs only (B1 anchors in a HIL block stay local); REMOTE_MODEL (e.g.
+# px4cl_x500_est_h0_W8_axis) makes the node refuse a server that reports another model.
 TAG=${TAG:-${MODE}_${REF}_seed${SEED}}
 OUT=~/logs/x500_sitl/${STAGE:-s2}_${TAG}_$(date +%Y%m%d_%H%M%S)
 mkdir -p "$OUT"
@@ -72,7 +74,7 @@ MOCAP_PID=$!
 PIDS+=($MOCAP_PID)
 python3 -u -B "$HERE/arena_node.py" --mode "$MODE" --ref "$REF" --yaw-mode "$YAW_MODE" --seed "$SEED" \
   --solver "$SOLVER" --charge-mode "$CHARGE" --duration "$DURATION" --stall-at "$STALL_AT" --stall-s "$STALL_S" --lead "$LEAD" --weights "$WEIGHTS" --px4cl-point "$PX4CL_POINT" \
-  --gt-topic "$GT" --out "$OUT" ${REMOTE:+--remote "$REMOTE"} $([ "${REF_START:-0}" = 1 ] && echo --ref-start) --state-est "${STATE_EST:-node}" 2>&1 | tee "$OUT/arena.log" \
+  --gt-topic "$GT" --out "$OUT" $([ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote "$REMOTE") $([ -n "${REMOTE_MODEL:-}" ] && [ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote-model "$REMOTE_MODEL") $([ "${REF_START:-0}" = 1 ] && echo --ref-start) --state-est "${STATE_EST:-node}" 2>&1 | tee "$OUT/arena.log" \
   | grep -E "phase|supervisor|done|axis|cut|HIL|\{\"result"
 rc=${PIPESTATUS[0]}
 kill -INT $MOCAP_PID 2>/dev/null; sleep 2

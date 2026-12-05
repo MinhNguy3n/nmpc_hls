@@ -239,6 +239,25 @@ def test_state_est_flag_defaults_to_the_node_estimate(tmp_path):
         A.run = real_run
 
 
+def test_remote_model_flag_needs_remote_and_is_passed_through(tmp_path):
+    import sys
+    from pathlib import Path
+    import pytest
+    sys.path.insert(0, str(Path(__file__).resolve().parent / "sitl"))
+    import arena_node as A
+    seen = {}
+    real_run = A.run
+    A.run = lambda a: seen.setdefault("a", a) and 0
+    try:
+        with pytest.raises(SystemExit):
+            A.main(["--mode", "px4cl", "--remote-model", "px4cl_x500_est_h0_W8_axis", "--out", str(tmp_path / "o")])
+        A.main(["--mode", "px4cl", "--remote", "127.0.0.1:5760", "--remote-model", "px4cl_x500_est_h0_W8_axis",
+                "--out", str(tmp_path / "o")])
+        assert seen["a"].remote_model == "px4cl_x500_est_h0_W8_axis"
+    finally:
+        A.run = real_run
+
+
 def test_n2b_state_reproduces_the_offline_n2_estimate_on_a_logged_run():
     import pytest
     import numpy as np
