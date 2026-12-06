@@ -48,6 +48,7 @@ import argparse
 import gc
 import json
 import math
+import os
 from pathlib import Path
 import queue
 import sys
@@ -213,6 +214,17 @@ def excite_p(t: float, seed: int, p0, dt: float = 0.005) -> np.ndarray:
     return np.asarray(p0, float) + np.trapz(vs, ts, axis=0)
 
 
+def rss_kb() -> int | None:
+    """The process's current resident set (kB), from /proc/self/statm (None where there is no /proc)."""
+    try:
+        return int(Path("/proc/self/statm").read_text().split()[1]) * (os.sysconf("SC_PAGE_SIZE") // 1024)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+PHASES = ("preflight", "takeoff", "hover_start", "active", "hold_end", "land", "done")
+
+
 def start_pose(mode: str, ref: str, yaw_mode: str):
     if mode in ("b0", "b1", "nmpc", "px4cl"):
         r = REF.ref_at(ref, 0.0, yaw_mode)
@@ -252,6 +264,9 @@ def run(a) -> int:
     class Arena(Node):
         def __init__(self):
             super().__init__("x500_arena", parameter_overrides=[Parameter("use_sim_time", value=True)])
+            self.gap_last, self.gap = {}, {"callback": {}, "stream": {}}   # the stall report (see _gap_mark)
+            self.first_cb_wall = None
+            self.rss_points = {}                                 # RSS entering/leaving active (set_phase), end
             q = I.px4_qos()
             t = I.msg_topic
             self.create_subscription(VehicleOdometry, t("/fmu/out/vehicle_odometry", VehicleOdometry), self.on_odom, q)
@@ -360,6 +375,38 @@ def run(a) -> int:
                 pass
 
         # ------------------------------------------------------------ callbacks
+        # (2026-12-06, go-gc-freeze-hilk-rerun 2) every executor callback is wrapped to stamp its entry: the largest
+        # wall-time gap between consecutive callback entries, per phase, is the stall report (a stall of the process
+        # blinds the supervisor and stops the stream). Explicit signatures: rclpy (Jazzy) inspects a callback's
+        # parameters to decide what it passes.
+        # The same for the stream: each publication (send) is stamped.
+        def _gap_mark(self, kind):
+            t = time.monotonic()
+            last = self.gap_last.get(kind)
+            if last is None and kind == "callback":
+                self.first_cb_wall = t
+            if last is not None:
+                g, ph = t - last, getattr(self, "phase", None)
+                m = self.gap[kind].get(ph)
+                if m is None or g > m["gap_ms"] * 1e-3:
+                    self.gap[kind][ph] = {"gap_ms": 1e3 * g, "wall": t, "t_sim": self.now(), "phase": ph}
+            self.gap_last[kind] = t
+
+        def _cb_mark(self):
+            self._gap_mark("callback")
+
+        def create_subscription(self, cls, topic, cb, qos, **kw):
+            def w(msg):
+                self._cb_mark()
+                return cb(msg)
+            return super().create_subscription(cls, topic, w, qos, **kw)
+
+        def create_timer(self, period, cb, **kw):
+            def w():
+                self._cb_mark()
+                return cb()
+            return super().create_timer(period, w, **kw)
+
         def now(self) -> float:
             return self.get_clock().now().nanoseconds * 1e-9
 
@@ -479,6 +526,10 @@ def run(a) -> int:
             self.get_logger().info(name)
 
         def set_phase(self, ph):
+            prev = getattr(self, "phase", None)
+            if ph == "active" or prev == "active":         # (go-gc-freeze-hilk-rerun 2) before the GC change
+                self.rss_points["enter_active" if ph == "active" else "leave_active"] = {
+                    "rss_kb": rss_kb(), "t_sim": self.now(), "gc_freeze_count": gc.get_freeze_count()}
             self.phase, self.phase_t0 = ph, self.now()
             self.event(f"phase {ph}")
             if a.gc_pause_active:
@@ -502,6 +553,7 @@ def run(a) -> int:
             self.pub_cmd.publish(I.vehicle_command(self.VC, c, ts, p1, p2))
 
         def send(self, p_enu, v_enu, yaw_enu, source, a_enu=None):
+            self._gap_mark("stream")
             p, v, y = B.setpoint_to_ned(p_enu, v_enu if v_enu is not None else [0, 0, 0], yaw_enu)
             ts = self.state.t_us if self.state is not None else 0
             o = self.OCM()
@@ -525,8 +577,8 @@ def run(a) -> int:
                 self.logs["accff"].append([self.now(), *a_enu, *s.acceleration])
             vv = list(v_enu) if v_enu is not None else NAN3
             self.last_sp = (np.asarray(p_enu, float).copy(), np.asarray(v_enu if v_enu is not None else [0, 0, 0], float))
-            self.logs["stream"].append([self.now(), time.monotonic(), ("preflight", "takeoff", "hover_start", "active",
-                                        "hold_end", "land", "done").index(self.phase), source, *p_enu, *vv, yaw_enu])
+            self.logs["stream"].append([self.now(), time.monotonic(), PHASES.index(self.phase), source, *p_enu, *vv,
+                                        yaw_enu])
 
         def finish(self, outcome, reason=""):
             if self.result is None:
@@ -898,6 +950,11 @@ def run(a) -> int:
         label = run_label(a.gt_topic, a.px4cl_point if cl else None)
         if nmpc and node.hil:
             label = "HIL engineering (Gazebo SITL plant, KV260 board solver over TCP; no tracking claim); " + label
+        rss_end = {"rss_kb": rss_kb(), "t_sim": node.now(), "gc_freeze_count": gc.get_freeze_count()}
+        if a.gc_pause_active:     # what the freeze left behind: the objects one full collection frees after the run
+            gc.unfreeze()         # (the node has stopped spinning; a stall here costs nothing)
+            w0 = time.monotonic()
+            rss_end["after_full_collect"] = {"collected": gc.collect(), "rss_kb": rss_kb(), "wall_start": w0}
         info = {"label": label, "px4cl_point": a.px4cl_point if cl else None,
                 "mode": a.mode, "ref": a.ref, "yaw_mode": a.yaw_mode, "seed": a.seed,
                 "solver": (f"board {a.remote}" if node.hil else a.solver) if nmpc else None,
@@ -925,6 +982,15 @@ def run(a) -> int:
                 "events": node.events, "active_t0": node.active_t0,
                 "net_contacts": {"n_samples": len(node.contacts), "first": node.contacts[0] if node.contacts else None},
                 "gt_off": bool(a.gt_off), "clock_topic": a.clock_topic or "/clock",
+                "rss": {"label": "node process RSS (kB, /proc/self/statm) entering and leaving active (before the GC "
+                                 "change) and at the end; with --gc-pause-active, what one full collection frees "
+                                 "after the run", **node.rss_points, "end": rss_end},
+                "stalls": {"label": "largest wall-time gaps between executor callback entries and between stream "
+                                    "publications, overall and per phase (report, not a gate; go-gc-freeze-hilk-rerun 2)",
+                           **{f"{k}_gap": max(v.values(), key=lambda m: m["gap_ms"]) if v else None
+                              for k, v in node.gap.items()},
+                           **{f"{k}_gap_per_phase": v for k, v in node.gap.items()},
+                           "first_callback_wall": node.first_cb_wall},
                 "log_columns": {
                     "odom": "t_recv_sim t_recv_wall t_px4 t_px4_sample valid x(12)",
                     "gt": "t_sim x y z qw qx qy qz (ENU / FLU->ENU)",

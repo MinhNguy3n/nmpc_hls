@@ -4,6 +4,7 @@ was before any speed-up (request text identical, float64 start state within 1e-1
 identical); and the check must fail when any of the three differs."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -102,7 +103,14 @@ def test_gc_pause_runs_no_full_collection(tmp_path):
                        text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-2000:]
     g = np.load(tmp_path / "rep/gc_log.npz")["a"]
-    assert len(g) > 0 and not np.any(g[:, 2] == 2), g[g[:, 2] == 2]
+    s = json.loads((tmp_path / "rep/replay_summary.json").read_text())
+    after = s["rss"]["end"]["after_full_collect"]["wall_start"]   # the node's own collection after the run ends
+    run_g = g[g[:, 0] < after]
+    assert len(run_g) > 0 and not np.any(run_g[:, 2] == 2), run_g[run_g[:, 2] == 2]
+    assert s["gc"]["gen2"] == 0 and s["gc"]["collections"] == len(run_g)
+    # go-gc-freeze-hilk-rerun 2: the RSS points and the stall report are written
+    assert all(s["rss"][k]["rss_kb"] > 0 for k in ("enter_active", "leave_active", "end"))
+    assert s["stalls"]["callback_gap"]["gap_ms"] > 0 and s["stalls"]["stream_gap"]["phase"] in ("active", "hold_end")
 
 
 def test_gc_pause_keeps_identity_on_the_slice(tmp_path):

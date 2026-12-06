@@ -92,7 +92,7 @@ def spec() -> None:
 def late_rtf1(runs) -> dict | None:
     """go-fixed-charge-hilk 3.3: at RTF 1 equivalent, from the wall-time stages: the share of ticks whose ready
     (setpoint ready - tick start) exceeds the 37 ms solve charge, and the longest run of consecutive late ticks."""
-    out, n, late, longest = [], 0, 0, 0
+    out, n, late, longest, per = [], 0, 0, 0, {}
     for p in runs or []:
         f = p / "stages.npz"
         if not f.exists():
@@ -115,10 +115,19 @@ def late_rtf1(runs) -> dict | None:
             best = max(best, run)
             prev_k = k
         n, late, longest = n + len(st), late + int(lt.sum()), max(longest, best)
+        per[p.name] = {"ticks": int(len(st)), "late": int(lt.sum()), "late_frac": float(lt.mean()),
+                       "longest_consecutive_late": int(best)}
     if not n:
         return None
     return {"ticks": n, "late": late, "late_frac": late / n, "longest_consecutive_late": longest,
-            "charge_solve_ms": 1e3 * CHARGE_SOLVE_S, "pass": late / n <= LATE_MAX_FRAC and longest < 3}
+            "late_allowed": int(LATE_MAX_FRAC * n), "charge_solve_ms": 1e3 * CHARGE_SOLVE_S,
+            "pass": late / n <= LATE_MAX_FRAC and longest < 3, "per_run": per}
+
+
+def rss_stalls(p) -> dict:
+    """go-gc-freeze-hilk-rerun 2 (reports, not gates): the node's RSS points and the stall report from arena.json."""
+    a = info(p)
+    return {"rss": a.get("rss"), "stalls": {k: v for k, v in (a.get("stalls") or {}).items() if not k.endswith("_phase")}}
 
 
 def c3nf() -> dict:
@@ -247,6 +256,7 @@ def plumb() -> dict:
         r["board_load"] = {k: v for k, v in r["board_load"].items() if k != "samples"}
     r["charge_fixed"] = a.get("charge_fixed")
     r["late_rtf1"] = late_rtf1([p])
+    r.update(rss_stalls(p))
     bs = r["board_stages_wall"] or {}
     r["ready_p99_ms"] = (bs.get("ready") or {}).get("p99_ms")
     r["pass_base"] = bool(r["outcome"] == "complete" and r["missed_ticks"] == 0 and r["model"] == MODEL
@@ -313,6 +323,10 @@ def evaluate() -> dict:
     out["live_start_errors_steady"] = {"hilk_c3n": N1.start_errors([hk[k] for k in present])} if present else None
     out["board_stages_wall"] = stages(present and [hk[k] for k in present])
     out["topic_loss_per_run"] = {f"{k[0]}_seed{k[1]}": topic_loss(hk[k]) for k in present}
+    out["rss_stalls_per_run"] = {f"{k[0]}_seed{k[1]}": rss_stalls(hk[k]) for k in present}
+    gaps = [(f"{k[0]}_seed{k[1]}", x["stalls"].get(g)) for k, x in zip(present, out["rss_stalls_per_run"].values())
+            for g in ("callback_gap", "stream_gap") if x["stalls"].get(g)]
+    out["largest_stall"] = max(gaps, key=lambda t: t[1]["gap_ms"]) if gaps else None
     rep = {}
     for arm, dct in (("hilk", hk), ("hilw8", hw)):
         for r in REF.NAMES:

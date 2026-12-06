@@ -164,7 +164,9 @@ class Driver:
     def setup(self, node):
         self.node = node
         self.timer = {round(p, 3): cb for p, cb in self.timers}
+        w0 = time.monotonic()                         # (the driver's up-front message build: replay-only work)
         self.build()
+        self.mark["build"] = (w0, time.monotonic())
         if self.clock == "lockstep":                  # the float64 start state of each request (whichever path sends)
             orig = node.solver.send
 
@@ -339,7 +341,23 @@ def main(argv=None) -> int:
             + "), node = arena_node.py on fake_ros", "not_in_replay": NOT_IN_REPLAY, "inputs": meta["run"],
             "input_label": meta["label"], "clock": a.clock, "solver": a.solver, "tick_logs": not a.no_tick_logs,
             "profile": a.profile, "node_args_extra": a.node_args, "ticks": int(len(st)), "node_exit": rc, "stages_wall": tbl,
-            "hil": info.get("hil"), "late_after_t_apply_rtf1": (info.get("hil") or {}).get("late_after_t_apply")}
+            "hil": info.get("hil"), "late_after_t_apply_rtf1": (info.get("hil") or {}).get("late_after_t_apply"),
+            "rss": info.get("rss"), "stalls": info.get("stalls")}
+    if a.gc_log:                       # the run's collections: those before the node's after-run full collection
+        g = np.array(gcl, float).reshape(-1, 4)
+        after = (((info.get("rss") or {}).get("end") or {}).get("after_full_collect") or {}).get("wall_start")
+        run_g = g[g[:, 0] < after] if after is not None else g
+        b = drv.mark.get("build")
+        first_cb = ((info.get("stalls") or {}).get("first_callback_wall"))
+        g2 = run_g[run_g[:, 2] == 2]
+        summ["gc_where"] = {"build_wall": list(b) if b else None, "first_callback_wall": first_cb,
+                            "gen2_during_build": int(np.sum((g2[:, 0] >= b[0]) & (g2[:, 0] < b[1]))) if b else None,
+                            "gen2_after_first_callback": int(np.sum(g2[:, 0] >= first_cb)) if first_cb else None,
+                            "gen2_starts": [float(x) for x in g2[:, 0]]}
+        summ["gc"] = {"collections": int(len(run_g)), "gen2": int(np.sum(run_g[:, 2] == 2)),
+                      "longest_ms": 1e3 * float((run_g[:, 1] - run_g[:, 0]).max()) if len(run_g) else 0.0,
+                      "after_run_full_collect_ms": 1e3 * float((g[g[:, 0] >= after][:, 1] - g[g[:, 0] >= after][:, 0]
+                                                                ).sum()) if after is not None else None}
     if "start" in drv.mark and "end" in drv.mark:
         (w0, (c0, i0), r0), (w1, (c1, i1), r1) = drv.mark["start"], drv.mark["end"]
         summ["process_cpu_frac_of_one_core"] = (r1.ru_utime + r1.ru_stime - r0.ru_utime - r0.ru_stime) / (w1 - w0)
@@ -377,7 +395,7 @@ def main(argv=None) -> int:
             "solve_call_seconds\n" + "".join(f"{v:.6f}\n" for v in rdy))
         summ["ready_csv"] = a.write_ready_csv
     (out / "replay_summary.json").write_text(json.dumps(summ, indent=1, default=float))
-    print(json.dumps({k: summ[k] for k in ("ticks", "stages_wall", "late_after_t_apply_rtf1") if k in summ},
+    print(json.dumps({k: summ[k] for k in ("ticks", "stages_wall", "late_after_t_apply_rtf1", "gc", "gc_where", "rss", "stalls") if k in summ},
                      indent=1, default=float))
     return 0
 

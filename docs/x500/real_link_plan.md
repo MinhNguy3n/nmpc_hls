@@ -316,6 +316,27 @@
   10.6 ms p99** (max 41.6 ms, one N2b spike), within the assumed 12 ms, so the delay-stress block stands. Ready
   (d_node + RTT) 31.9 / 34.7 ms; the RTT's overhead over the server's compute 3.0 / 4.0 ms (target 3 ms, not met;
   mostly outside the node). The node before the speed-up: d_node 50 / 91 ms.
+- **Memory growth with the GC paused** (recorded 2026-12-06, go-gc-freeze-hilk-rerun section 2). The node pauses
+  Python's cyclic collector for the active phase (`--gc-pause-active`: `gc.freeze()` + `disable` on entry, `freeze` +
+  `enable` on exit, no full collection at either change), so cycles created while active are never freed.
+  - **To check before flight:** the node's RSS over the longest planned mission. The node reports RSS entering and
+    leaving active and at the end, and how many objects one full collection frees after the run (`arena.json`
+    `rss`). In the PC replay of an 800-tick HIL run: 50.6 → 75.5 MB over the active phase (mostly retained log rows),
+    and 0 objects freed after the run.
+  - **If growth matters:** generation-0 collections can stay enabled while active, but only with their pause measured
+    on the A53.
+- **A stall of the node's process starves PX4's offboard stream** (recorded 2026-12-06, go-gc-freeze-hilk-rerun
+  section 2).
+  - **What happened:** in HIL-K plumbing run 3, one full collection held the GIL for about 200 ms on the A53. During
+    that time the executor ran no callbacks: the supervisor was blind, and no setpoint was published. The
+    supervisor's 0.1 s mocap-staleness check stopped the run.
+  - **On the vehicle** the same stall would also stop the `OffboardControlMode` / `TrajectorySetpoint` stream.
+    - **PX4's limit:** offboard loss after `COM_OF_LOSS_T` = 1.0 s (the SITL runs' value, read from the ULog), with
+      `COM_OBL_RC_ACT` = 0.
+    - **The margin:** a 200 ms stall leaves 0.8 s to that limit. The node's 0.1 s staleness check acts first.
+  - **What the node reports per run:** the largest wall-time gap between executor callbacks and between stream
+    publications, overall and per phase, with time and phase (`arena.json` `stalls`).
+  - **What to check on the vehicle:** that gap, with the vehicle's parameter values.
 
 **Labels throughout:**
 - Steps 1–12 are SIL, HIL in SITL, bench or lab identification.

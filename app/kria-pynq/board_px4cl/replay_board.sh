@@ -1,6 +1,6 @@
 #!/bin/bash
 # Node profiling replay on the KV260 (2026-12-06, go-node-speed-hilk section 3.1), run by the user ON THE BOARD:
-#   bash ~/x500_hil/hilk/app/kria-pynq/board_px4cl/replay_board.sh [profile|final|session3] [SERVER]
+#   bash ~/x500_hil/hilk/app/kria-pynq/board_px4cl/replay_board.sh [profile|final|session3|session4] [SERVER]
 #   (default: profile, SERVER 10.42.0.29:5760)
 # No Gazebo, no DDS, no ROS: the node (arena_node.py) runs on fake_ros.py with the recorded HIL W8 inputs
 # (params/replay/hilw8_R{1,2}_seed6.npz), paced at RTF 1 (a 50 ms tick in wall time). Per reference:
@@ -14,11 +14,13 @@
 # session3 (go-fixed-charge-hilk 3.4): R1 + R2 live with the HIL-K node options (--charge-fixed 0.037
 # --gc-pause-active); prints d_node (median/p99/max), ready p99, the late fraction against 37 ms, the RTT overhead,
 # and the GC log (collections, full ones, the longest). ~2 min.
+# session4 (go-gc-freeze-hilk-rerun 3.1): the same runs, plus the RSS points and the stall report; prints
+# "STOP" if the run logs a full (gen 2) collection or the max d_node exceeds 12 ms.
 # Refuses if a uXRCE-DDS agent runs (the 6C must be off or TELEM2 unplugged) or the server is not answering.
 set -uo pipefail
 MODE=${1:-profile}
 SERVER=${2:-10.42.0.29:5760}
-case "$MODE" in profile|final|session3) ;; *) echo "usage: replay_board.sh [profile|final|session3] [SERVER]"; exit 1 ;; esac
+case "$MODE" in profile|final|session3|session4) ;; *) echo "usage: replay_board.sh [profile|final|session3|session4] [SERVER]"; exit 1 ;; esac
 APP=~/x500_hil/hilk/app/x500
 [ -f "$APP/sitl/node_replay.py" ] || { echo "missing $APP/sitl/node_replay.py: stage first (stage_hilk.sh)"; exit 1; }
 if pgrep -af '[M]icroXRCEAgent|[m]icro-xrce-dds-agent|[m]icroxrce' >/dev/null; then
@@ -59,7 +61,7 @@ if [ "$MODE" = profile ]; then
     run "${R}_live" "$I" "${LIVE[@]}"
   done
   run R1_stub_profile hilw8_R1_seed6.npz --clock paced --profile
-elif [ "$MODE" = session3 ]; then
+elif [ "$MODE" = session3 ] || [ "$MODE" = session4 ]; then
   for R in R1 R2; do
     run "${R}_live_f" "hilw8_${R}_seed6.npz" "${LIVE[@]}" --gc-log --node-args="--charge-fixed 0.037 --gc-pause-active"
   done
@@ -72,9 +74,24 @@ for r in ("R1", "R2"):
     print(f"{r}: ticks {len(st)}  d_node {np.median(dn):.1f}/{np.percentile(dn, 99):.1f}/{dn.max():.1f} ms  "
           f"ready p99 {np.percentile(rdy, 99):.1f} ms  late (>37 ms) {int((rdy > 37).sum())}  "
           f"RTT overhead p99 {np.percentile(ov, 99):.1f} ms")
-    g = np.load(f"{sys.argv[1]}/{r}_live_f/gc_log.npz")["a"]
-    print(f"    GC: {len(g)} collections, full (gen 2) {int((g[:, 2] == 2).sum())}, longest "
-          f"{1e3 * (g[:, 1] - g[:, 0]).max() if len(g) else 0:.1f} ms")
+    s = json.load(open(f"{sys.argv[1]}/{r}_live_f/replay_summary.json"))
+    g, rs, sl = s.get("gc") or {}, s.get("rss") or {}, s.get("stalls") or {}
+    print(f"    GC in the run: {g.get('collections')} collections, full (gen 2) {g.get('gen2')}, longest "
+          f"{g.get('longest_ms', 0):.1f} ms; after the run: {g.get('after_run_full_collect_ms')} ms")
+    gw = s.get("gc_where") or {}
+    print(f"    full collections during the driver's message build: {gw.get('gen2_during_build')}, after the "
+          f"node's first callback: {gw.get('gen2_after_first_callback')}")
+    if rs:
+        e = rs["end"]
+        print(f"    RSS kB: enter active {rs.get('enter_active', {}).get('rss_kb')}, leave active "
+              f"{rs.get('leave_active', {}).get('rss_kb')}, end {e.get('rss_kb')}; after-run collection frees "
+              f"{(e.get('after_full_collect') or {}).get('collected')} objects")
+    for k in ("callback_gap", "stream_gap"):
+        m = sl.get(k) or {}
+        print(f"    largest {k}: {m.get('gap_ms', float('nan')):.1f} ms at t_sim {m.get('t_sim', float('nan')):.2f} "
+              f"({m.get('phase')})")
+    if g.get("gen2") or dn.max() > 12:
+        print(f"    STOP ({r}): a full collection in the run or max d_node > 12 ms; no plumbing run")
 PY
 else
   for R in R1 R2; do
