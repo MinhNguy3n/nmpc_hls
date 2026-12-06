@@ -1,0 +1,10 @@
+# Delay-stress SIL (2026-12-06, go-k2-hilk-delay-stress section 4); distributions fixed before any run:
+#   d_down odometry samples:params/link_down_odom_20261127.csv; vehicle_local_position samples:params/link_down_lpos_20261127.csv (2026-11-27 link test bag, empirical)
+#   d_node 0.012 s fixed; solve params/hil_w8_rtt_20261206.csv (HIL W8 RTTs); d_up samples:params/link_down_odom_20261127.csv (independent draws; a GUESS)
+#   both arms send ahead by the median of d_up, 0.005649 s
+--stress-down-odom samples:params/link_down_odom_20261127.csv
+--stress-down-lpos samples:params/link_down_lpos_20261127.csv
+--stress-node 0.012
+--stress-solve params/hil_w8_rtt_20261206.csv
+--stress-up samples:params/link_down_odom_20261127.csv
+--stream-lead 0.005649

@@ -10,6 +10,11 @@ J_pl = the board's own final fitness; J_half = the half C model's `cost` of the 
                above (either direction may pass);
   "flag"       otherwise.
 Pass: zero flags. Edge flips are reported apart, with their count and the stages involved.
+Exact grid (accepted 2026-12-06, go-k2-hilk-delay-stress section 1, a measurement fix): J_pl and every half C cost are
+Q17.15 values carried as decimal text (the server's reply, the validation tool's print), so each is snapped to the
+nearest multiple of 2^-15 before it is compared (snap()); a 6-decimal text (%.6f: px4cl_server.py's "Jrecomputed",
+main_hls_validate's "J") is within 5e-7 of the value, well inside half an LSB (1.5e-5), so the snap recovers the exact
+value at any J. (A 9-significant-digit text would not, above J ~ 1000.)
 
 K_LSB comes from the evaluator cosims (RTL against C on the same inputs; app/x500/v2_floor.py -> v2_floor.json), fixed
 before any re-scoring: see the value and its source below.
@@ -33,6 +38,11 @@ K_LSB = 2
 EDGE_BAND = (0.999, 1.001)
 BOX_SHIFTS = (1.001, 0.999)
 NH, NU = 25, 3
+
+
+def snap(J: float) -> float:
+    """The Q17.15 value a decimal text of J stands for (nearest multiple of 2^-15)."""
+    return round(float(J) / LSB) * LSB
 
 
 def is_ok(J_pl: float, J_half: float, k: float | None = None) -> bool:
@@ -71,6 +81,7 @@ def check_plan(bins: dict, x, xref, u, J_pl: float, box: float, J_half: float | 
     seq = [*np.ravel(x), *np.ravel(xref), *u.ravel()]
     if J_half is None:
         J_half = AC.run_tool(bins[None], ["cost"], seq)["J"][0]
+    J_pl, J_half = snap(J_pl), snap(J_half)                 # exact Q17.15 grid
     out = {"J_pl": float(J_pl), "J_half": float(J_half), "d_lsb": (J_pl - J_half) / LSB,
            "rel": abs(J_pl - J_half) / max(abs(J_half), 1e-9)}
     if is_ok(J_pl, J_half, k):
@@ -78,7 +89,7 @@ def check_plan(bins: dict, x, xref, u, J_pl: float, box: float, J_half: float | 
         return out
     r = axy_ratios(x, u, box)
     stages = [int(i + 1) for i in np.where((r >= EDGE_BAND[0]) & (r <= EDGE_BAND[1]))[0]]
-    J_shift = ({s: AC.run_tool(bins[s], ["cost"], seq)["J"][0] for s in BOX_SHIFTS if s in bins} or None) if stages else None
+    J_shift = ({s: snap(AC.run_tool(bins[s], ["cost"], seq)["J"][0]) for s in BOX_SHIFTS if s in bins} or None) if stages else None
     out.update(ratios=[float(v) for v in r], stages_in_band=stages,
                J_shift={f"{s:g}": v for s, v in J_shift.items()} if J_shift else None,
                cls=classify(J_pl, J_half, r, J_shift, k))

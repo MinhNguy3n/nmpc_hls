@@ -1,0 +1,76 @@
+"""The node profiling replay and the identity rule (go-node-speed-hilk 3.1, 3.2): the node, replayed in lockstep on
+the stored 60-tick slice of HIL W8 C3N R1 seed 6, must reproduce the stored reference outputs of the node as it
+was before any speed-up (request text identical, float64 start state within 1e-12 relative, applied setpoints
+identical); and the check must fail when any of the three differs."""
+from __future__ import annotations
+
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "sitl"))
+import node_replay as NR  # noqa: E402
+
+SLICE = HERE / "params/replay/slice_R1_seed6_60.npz"
+REF = HERE / "params/replay/slice_R1_seed6_60_identity_ref.npz"
+
+
+def test_node_reproduces_the_stored_reference_on_the_slice(tmp_path):
+    r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/node_replay.py"), str(SLICE), str(tmp_path / "rep"),
+                        "--clock", "lockstep"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    res = NR.compare_identity(REF, tmp_path / "rep/identity.npz")
+    assert res["ticks"] == 60 and res["pass"], res
+
+
+def test_identity_check_fails_on_each_kind_of_difference(tmp_path):
+    a = dict(np.load(REF))
+    assert NR.compare_identity(REF, REF)["pass"]
+    for what in ("req", "x", "stream"):
+        b = {k: v.copy() for k, v in a.items()}
+        if what == "req":
+            s = b["req"][7]
+            i = s.index(" ") + 1                               # the first state value's first digit
+            b["req"][7] = s[:i] + ("1" if s[i] != "1" else "2") + s[i + 1:]
+        elif what == "x":
+            b["x"][7, 3] *= 1 + 1e-11
+        else:
+            b["stream"][20, 4] = np.nextafter(b["stream"][20, 4], np.inf)
+        np.savez(tmp_path / f"{what}.npz", **b)
+        res = NR.compare_identity(REF, tmp_path / f"{what}.npz")
+        assert not res["pass"], what
+        key = {"req": "request_identical", "x": "x_ok", "stream": "setpoints_identical"}[what]
+        assert res[key] is False, (what, res)
+
+
+def test_stage_table_definitions():
+    # k m_tick0 n2b m_tick1 m_job0 m_sent m_reply m_ready rtt compute hw
+    st = np.array([[1, 10.000, 0.004, 10.006, 10.007, 10.008, 10.030, 10.034, 0.022, 0.020, 0.018, 10.0075]])
+    t = NR.stage_table(st)
+    assert abs(t["d_node"]["median_ms"] - 12.0) < 1e-6 and abs(t["ready"]["median_ms"] - 34.0) < 1e-6
+    assert abs(t["rtt_overhead"]["median_ms"] - 2.0) < 1e-6 and abs(t["tick_rest"]["median_ms"] - 2.0) < 1e-6
+    assert abs(t["request_build"]["median_ms"] - 0.5) < 1e-6
+
+
+def test_the_staged_file_set_runs_the_replay(tmp_path):
+    """stage_hilk.sh's file list is complete: stage into a local folder (its ssh step replaced by a local extraction)
+    and run the slice replay from there alone (2026-12-06: px4cl_fast.py was missing and the board replay failed)."""
+    st = (HERE.parent / "kria-pynq/board_px4cl/stage_hilk.sh").read_text()
+    st = st.replace("""| ssh "$HOST" '""", f"""| HOME={tmp_path} bash -c '""")
+    assert f"HOME={tmp_path}" in st
+    script = HERE.parent / "kria-pynq/board_px4cl/.stage_test_tmp.sh"
+    script.write_text(st)
+    try:
+        r = subprocess.run(["bash", str(script)], capture_output=True, text=True, timeout=120)
+    finally:
+        script.unlink()
+    assert r.returncode == 0 and "staged and verified" in r.stdout, r.stdout + r.stderr
+    app = tmp_path / "x500_hil/hilk/app/x500"
+    r = subprocess.run([sys.executable, "-s", str(app / "sitl/node_replay.py"), str(SLICE), str(tmp_path / "rep"),
+                        "--clock", "lockstep"], capture_output=True, text=True, timeout=300, cwd=str(tmp_path),
+                       env={k: v for k, v in __import__("os").environ.items() if k != "PYTHONPATH"})
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert NR.compare_identity(REF, tmp_path / "rep/identity.npz")["pass"]

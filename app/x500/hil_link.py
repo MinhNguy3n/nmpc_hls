@@ -41,6 +41,7 @@ class RemoteSolver:
         self.seed, self.first = int(seed), True
         self.owed = 0                    # replies of timed-out requests still to be discarded
         self.timing = []                 # (rtt_s, t_compute_s, t_hw_s) per completed solve
+        self.marks = (float("nan"),) * 3  # (2026-12-06) the last solve: (call, request sent, reply read), monotonic
         self.timeouts = 0
 
     def _readline(self, timeout_s: float) -> str:
@@ -71,11 +72,21 @@ class RemoteSolver:
                 rep[key] = [float(v) for v in vals]
 
     def solve(self, x, xref, u_curr, warm):
+        self.send(x, xref, u_curr, warm)
+        return self.receive()
+
+    def send(self, x, xref, u_curr, warm):
+        """The request (2026-12-06: split from solve so that the node's tick can send it itself; same bytes)."""
+        self._t_call = time.monotonic()
         rec = [self.seed if self.first else 0, *np.asarray(x, float), *np.asarray(xref, float).ravel(),
                *np.asarray(u_curr, float), *np.asarray(warm, float).ravel()]
         self.first = False
-        t0 = time.monotonic()
+        self._t0 = time.monotonic()
         self.sock.sendall((" ".join(f"{v:.9g}" for v in rec) + "\n").encode())
+
+    def receive(self):
+        """The reply to the last send(), within timeout_s of the send (late replies of earlier timeouts discarded)."""
+        t0 = self._t0
         try:
             while self.owed:                              # late replies of earlier timed-out requests
                 self._read_reply(max(0.0, t0 + self.timeout_s - time.monotonic()))
@@ -85,7 +96,9 @@ class RemoteSolver:
             self.owed += 1
             self.timeouts += 1
             raise SolveTimeout(f"no reply within {1e3 * self.timeout_s:.0f} ms") from None
-        rtt = time.monotonic() - t0
+        t_rep = time.monotonic()
+        rtt = t_rep - t0
+        self.marks = (self._t_call, t0, t_rep)
         nan = [float("nan")]
         self.timing.append((rtt, rep.get("t_compute_us", nan)[0] * 1e-6, rep.get("t_hw_us", nan)[0] * 1e-6))
         return np.asarray(rep["u"]).reshape(NH, NU), float(rep["Jrecomputed"][0])

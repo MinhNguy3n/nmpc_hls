@@ -59,6 +59,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 import charged_delay as CD  # noqa: E402
+import link_stress as LS  # noqa: E402
 import state_est as SE  # noqa: E402
 import hil_link as HL  # noqa: E402
 import planner as PL  # noqa: E402
@@ -262,7 +263,8 @@ def run(a) -> int:
                 from px4_msgs.msg import VehicleLocalPosition
                 self.create_subscription(VehicleLocalPosition, t("/fmu/out/vehicle_local_position", VehicleLocalPosition),
                                          self.on_lpos, q)
-            self.create_subscription(Odometry, a.gt_topic, self.on_gt, qos_profile_sensor_data)
+            if not a.gt_off:                   # (HIL-K retry, 3.2 step 4: --gt-off, truth from the PC recording)
+                self.create_subscription(Odometry, a.gt_topic, self.on_gt, qos_profile_sensor_data)
             self.pub_ocm = self.create_publisher(OffboardControlMode, t("/fmu/in/offboard_control_mode", OffboardControlMode), q)
             self.pub_sp = self.create_publisher(TrajectorySetpoint, t("/fmu/in/trajectory_setpoint", TrajectorySetpoint), q)
             self.pub_cmd = self.create_publisher(VehicleCommand, t("/fmu/in/vehicle_command", VehicleCommand), q)
@@ -276,6 +278,18 @@ def run(a) -> int:
             self.landed = None
             self.fs_offboard_lost = None
             self.sup = SV.Supervisor()
+            # 2026-12-06 (go-k2-hilk-delay-stress section 3): the vehicle node's staleness limits and logs, and the
+            # delay-stress emulation (default off). Streams of the emulation are seeded from the trial seed.
+            ss = np.random.SeedSequence([int(a.seed), 6060])
+            r_down_o, r_down_l, r_up = (np.random.default_rng(x) for x in ss.spawn(3))
+            self.d_down_o, self.d_down_l = LS.Dist.parse(a.stress_down_odom), LS.Dist.parse(a.stress_down_lpos)
+            self.d_up = LS.Dist.parse(a.stress_up)
+            self.q_odom = LS.DelayQueue(self.d_down_o, r_down_o) if self.d_down_o.active else None
+            self.q_lpos = LS.DelayQueue(self.d_down_l, r_down_l) if self.d_down_l.active else None
+            self.q_up = LS.DelayQueue(self.d_up, r_up) if self.d_up.active else None
+            self.r_up_charge = np.random.default_rng(ss.spawn(1)[0])
+            self.stress = bool(self.q_odom or self.q_lpos or self.q_up or a.stress_node > 0 or a.stress_solve)
+            self.stale = LS.StaleGuard(a.stale_odom, a.stale_acc, a.stale_ticks)
             self.phase, self.phase_t0 = "preflight", None
             self.events, self.result = [], None
             self.hold_p = None
@@ -285,7 +299,9 @@ def run(a) -> int:
             self.settle_since = None
             self.active_t0 = None
             self.cut_sent = False
-            self.logs = {k: [] for k in ("odom", "gt", "stream", "ticks", "status", "fs", "solves")}
+            self.logs = {k: [] for k in ("odom", "gt", "stream", "ticks", "status", "fs", "solves",
+                                         "tickx", "lpos", "timesync", "uplink", "mocap", "stages")}  # last six: 12-06
+            self.tick_logs = not a.no_tick_logs          # (2026-12-06) per-tick solves/ticks/tickx rows
             if a.mode == "b1":
                 self.logs["accff"] = []
             if a.mode in ("excite", "excite_hi"):
@@ -305,7 +321,8 @@ def run(a) -> int:
             if self.hil:
                 self.logs["hil"] = []
             if nmpc:
-                self.delay = CD.ChargedDelay(a.seed, a.charge_mode)
+                tf = a.stress_solve or a.charge_times          # (--charge-times: go-node-speed-hilk 3.6)
+                self.delay = CD.ChargedDelay(a.seed, a.charge_mode, times=CD.load_times(LS.HERE / tf) if tf else None)
                 self.jobs = queue.Queue()
                 if self.hil:
                     host, port = a.remote.rsplit(":", 1)
@@ -330,15 +347,39 @@ def run(a) -> int:
             self.n2b_used = self.n2b_fallback = 0
             self.last_sp = (p_start.copy(), np.zeros(3))
             self.create_timer(1.0 / STREAM_HZ, self.stream)
+            if self.q_up is not None:
+                self.create_timer(0.002, self.drain_up)          # stress: release setpoints at 2 ms resolution
+            try:                                                 # the agent's timesync (real link; absent in SITL)
+                from px4_msgs.msg import TimesyncStatus
+                self.create_subscription(TimesyncStatus, t("/fmu/out/timesync_status", TimesyncStatus),
+                                         self.on_timesync, q)
+            except ImportError:
+                pass
 
         # ------------------------------------------------------------ callbacks
         def now(self) -> float:
             return self.get_clock().now().nanoseconds * 1e-9
 
         def on_odom(self, m):
+            if self.q_odom is not None:                 # stress: available d_down after arrival, order kept
+                self.q_odom.push(self.now(), m)
+                self.drain_down()
+                return
+            self._odom(m, self.now())
+
+        def drain_down(self):
+            now = self.now()
+            if self.q_odom is not None:
+                for rel, m in self.q_odom.pop_ready(now):
+                    self._odom(m, rel)
+            if self.q_lpos is not None:
+                for rel, m in self.q_lpos.pop_ready(now):
+                    self._lpos(m, rel)
+
+        def _odom(self, m, t_avail):
             s = B.odometry_to_state(int(m.pose_frame), m.position, m.q, int(m.velocity_frame), m.velocity,
                                     m.angular_velocity, self.unwrap, int(m.timestamp), int(m.timestamp_sample))
-            self.state, self.t_odom_recv = s, self.now()
+            self.state, self.t_odom_recv = s, t_avail
             if cl and s.valid:
                 self.vhist.append((s.t_sample_us * 1e-6, s.x[6:9].copy()))
                 if len(self.vhist) > 40:
@@ -352,6 +393,18 @@ def run(a) -> int:
 
         def on_lpos(self, m):
             """N1 --state-est n2b: PX4's own acceleration estimate (NED -> ENU), stamped with its sample time."""
+            if self.q_lpos is not None:
+                self.q_lpos.push(self.now(), m)
+                self.drain_down()
+                return
+            self._lpos(m, self.now())
+
+        def on_timesync(self, m):
+            self.logs["timesync"].append([self.now(), m.timestamp * 1e-6, m.remote_timestamp * 1e-6,
+                                          m.observed_offset * 1e-6, m.estimated_offset * 1e-6, m.round_trip_time * 1e-6])
+
+        def _lpos(self, m, t_avail):
+            self.logs["lpos"].append([t_avail, m.timestamp * 1e-6, m.timestamp_sample * 1e-6])
             self.acc_buf.append((m.timestamp_sample * 1e-6, B.T @ np.array([m.ax, m.ay, m.az], float)))
             if len(self.acc_buf) > 100:
                 self.acc_buf = self.acc_buf[-100:]
@@ -363,9 +416,9 @@ def run(a) -> int:
             if len(self.phist) < 2 or len(self.acc_buf) < 2 or len(self.logs["stream"]) < 2:
                 return None
             st = self.logs["stream"][-40:]
-            ts_ = [r[0] for r in st]
-            ps_ = [np.asarray(r[4:7], float) for r in st]
-            vs_ = [np.nan_to_num(np.asarray(r[7:10], float)) for r in st]
+            ts_ = [r[0] + a.stream_lead for r in st]        # a setpoint sent at t is meant for PX4 at t + lead
+            ps_ = list(np.array([r[4:7] for r in st], float))            # (2026-12-06: one array call each,
+            vs_ = list(np.nan_to_num(np.array([r[7:10] for r in st], float)))   # same values as per-row calls)
             with self.lock:
                 plans = {kk: v for kk, v in self.plans.items()}
                 expected = dict(self.expected)
@@ -405,6 +458,7 @@ def run(a) -> int:
             # capture than frames already received (run s2_axis_seed1_r2: the age jumped to 0.1 s on a spike)
             c = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
             self.mocap_capture = c if self.mocap_capture is None else max(self.mocap_capture, c)
+            self.logs["mocap"].append([self.now(), time.monotonic(), c])     # (HIL-K retry: per-message receipt)
 
         def on_gt(self, m):
             st = m.header.stamp.sec + m.header.stamp.nanosec * 1e-9
@@ -435,7 +489,6 @@ def run(a) -> int:
             o = self.OCM()
             o.timestamp = ts
             o.position = True
-            self.pub_ocm.publish(o)
             s = self.TS()
             s.timestamp = ts
             s.position = [float(x) for x in p]
@@ -444,7 +497,12 @@ def run(a) -> int:
             s.jerk = NAN3
             s.yaw = float(y)
             s.yawspeed = float("nan")
-            self.pub_sp.publish(s)
+            if self.q_up is not None:                   # stress: each setpoint reaches PX4 d_up after it is sent
+                self.q_up.push(self.now(), (o, s))
+                self.drain_up()
+            else:
+                self.pub_ocm.publish(o)
+                self.pub_sp.publish(s)
             if a_enu is not None:
                 self.logs["accff"].append([self.now(), *a_enu, *s.acceleration])
             vv = list(v_enu) if v_enu is not None else NAN3
@@ -459,15 +517,44 @@ def run(a) -> int:
             self.phase = "done"
 
         # ------------------------------------------------------------ NMPC tick and worker
+        def drain_up(self):
+            if self.q_up is None:
+                return
+            for rel, (o, s) in self.q_up.pop_ready(self.now()):
+                self.pub_ocm.publish(o)
+                self.pub_sp.publish(s)
+                self.logs["uplink"].append([rel, s.timestamp * 1e-6])
+
         def tick(self):
+            m_tick0 = time.monotonic()                  # (2026-12-06) the tick's start, for the stages log
+            self.drain_down()
             if self.phase != "active" or self.sup.failed or self.state is None or not self.state.valid:
                 return
+            c0, w0_ = time.thread_time(), time.perf_counter()
             now = self.now()
             self.k += 1
             k = self.k
-            charge_s, charge = self.delay.draw()
-            t_apply = now + charge
             t_meas = self.state.t_sample_us * 1e-6
+            odom_age = now - t_meas
+            acc_age = (now - self.acc_buf[-1][0]) if self.acc_buf else math.inf
+            stale_o = stale_a = False
+            if cl:
+                stale_o, stale_a, trip = self.stale.update(odom_age, acc_age, a.state_est == "n2b")
+                if trip:
+                    self.sup.fail(now, "stale", f"{self.stale.run} consecutive stale ticks (odometry age "
+                                  f"{odom_age:.3f} s, ax/ay age {acc_age:.3f} s; limits {a.stale_odom}, {a.stale_acc})")
+            if stale_o:                                   # hold the previous plan: no solve on a stale state
+                self.logs["tickx"].append([k, now, t_meas, odom_age, acc_age, 1.0, 0.0, time.thread_time() - c0,
+                                           0.0, 0.0, 0.0, 0.0, float("nan"), time.perf_counter() - w0_])
+                return
+            if self.stress:                             # node + solve + uplink: t_apply = when the plan reaches PX4
+                charge_s = self.delay.draw()[0]
+                c_up = self.d_up.draw(self.r_up_charge)
+                charge = a.stress_node + charge_s + c_up
+            else:
+                charge_s, charge = self.delay.draw()
+                c_up = CD.T_HOST_PX4
+            t_apply = now + charge
             x_pred = B.extrapolate(self.state.x, t_apply - t_meas)
             x_meas = self.state.x.copy()
             if cl:
@@ -479,13 +566,19 @@ def run(a) -> int:
                 with self.lock:
                     ready = [kk for kk, (pl, se) in self.plans.items() if self.expected.get(kk, 1e9) <= t_apply]
                     cur = self.plans[max(ready)][0] if ready else None
-                psp = cur.p_sp_at(t_apply) if cur is not None else self.last_sp[0] + self.last_sp[1] * (t_apply - now)
+                psp = cur.p_sp_at(t_apply) if cur is not None else \
+                    self.last_sp[0] + self.last_sp[1] * (t_apply - now - a.stream_lead)
                 dt = t_apply - t_meas
                 x_meas = np.concatenate([self.state.x[0:3], self.state.x[6:9], [acc[0], acc[1], 0.0], psp])
                 x_pred = np.concatenate([x_meas[0:3] + x_meas[3:6] * dt, x_meas[3:6] + x_meas[6:9] * dt,
                                          x_meas[6:9], psp])
-                if a.state_est == "n2b":              # N1: the N2b estimate replaces p, v, a (p_sp unchanged)
+                n2b_wall = 0.0
+                if a.state_est == "n2b" and stale_a:  # ax/ay stale: the node estimate for this tick (counted)
+                    self.n2b_fallback += 1
+                elif a.state_est == "n2b":            # N1: the N2b estimate replaces p, v, a (p_sp unchanged)
+                    w_ = time.perf_counter()
                     xn = self.n2b_x_pred(t_meas, t_apply, psp)
+                    n2b_wall = time.perf_counter() - w_
                     if xn is None:
                         self.n2b_fallback += 1
                     else:
@@ -493,7 +586,7 @@ def run(a) -> int:
                         self.n2b_used += 1
                 xref = np.zeros((PC.NH, 12))
                 for i in range(PC.NH):
-                    xref[i, 0:3] = REF.ref_at(a.ref, t_apply - self.active_t0 + (i + 1) * TS, a.yaw_mode).p
+                    xref[i, 0:3] = REF.ref_p(a.ref, t_apply - self.active_t0 + (i + 1) * TS)    # = ref_at(...).p
             elif a.mode == "nmpc":                       # reference window: stage i at t_apply + (i+1) Ts (active time)
                 xref = REF.solver_xref(a.ref, t_apply - self.active_t0, PL.NH, TS, a.yaw_mode)
                 xref[:, 5] += x_pred[5] + B.wrap_pi(xref[0, 5] - x_pred[5]) - xref[0, 5]   # same yaw branch as x
@@ -507,8 +600,24 @@ def run(a) -> int:
             if busy:
                 self.overruns += 1
                 return
-            self.jobs.put({"k": k, "t_tick": now, "t_meas": t_meas, "charge_solve": charge_s, "charge": charge,
-                           "t_apply": t_apply, "x_meas": x_meas, "x_pred": x_pred, "xref": xref})
+            job = {"k": k, "t_tick": now, "t_meas": t_meas, "charge_solve": charge_s, "charge": charge,
+                   "t_apply": t_apply, "x_meas": x_meas, "x_pred": x_pred, "xref": xref,
+                   "m_tick0": m_tick0, "m_n2b": n2b_wall if cl else 0.0}
+            if self.hil and not a.stall_at:
+                # (2026-12-06, go-node-speed-hilk 3.2) HIL: the tick sends the request itself, so it leaves without
+                # waiting for the worker thread to wake; the worker reads the reply. Same request: nothing is in
+                # flight here, so the previous solve has already updated u_curr and warm (seq.update before the
+                # inflight discard), exactly what the worker would read at its start.
+                job["u_curr"], job["warm"] = self.seq.u_curr.copy(), self.seq.warm.copy()
+                self.solver.send(x_pred, xref, job["u_curr"], job["warm"])
+                job["sent"] = True
+            job["m_tick1"] = time.monotonic()
+            self.jobs.put(job)
+            if self.tick_logs:
+                self.logs["tickx"].append([k, now, t_meas, odom_age, acc_age, float(bool(stale_a)),
+                                       float(cl and a.state_est == "n2b" and not stale_a), time.thread_time() - c0,
+                                           n2b_wall if cl else 0.0, a.stress_node if self.stress else 0.0, charge_s,
+                                           c_up, t_apply - t_meas, time.perf_counter() - w0_])
 
         def work(self):
             while True:
@@ -518,10 +627,14 @@ def run(a) -> int:
                 w0, s0 = time.monotonic(), self.now()
                 if a.stall_at and job["k"] == a.stall_at:
                     time.sleep(a.stall_s)                       # deliberate stall (stall test)
-                u_curr, warm = self.seq.u_curr.copy(), self.seq.warm.copy()
+                if job.get("sent"):
+                    u_curr, warm = job["u_curr"], job["warm"]
+                else:
+                    u_curr, warm = self.seq.u_curr.copy(), self.seq.warm.copy()
                 if self.hil:
                     try:
-                        useq, J = self.solver.solve(job["x_pred"], job["xref"], u_curr, warm)
+                        useq, J = (self.solver.receive() if job.get("sent") else
+                                   self.solver.solve(job["x_pred"], job["xref"], u_curr, warm))
                     except HL.SolveTimeout:
                         with self.lock:
                             self.hil_timeouts += 1
@@ -542,6 +655,14 @@ def run(a) -> int:
                 with self.lock:
                     self.plans[job["k"]] = (plan, s1)
                     self.inflight.discard(job["k"])
+                # (2026-12-06, go-node-speed-hilk 3.1) wall stages of this tick: the tick's start, N2b, the tick's
+                # end, the job's start, request sent, reply read, setpoint ready (the plan stored), all monotonic
+                mk = self.solver.marks if self.hil else (float("nan"),) * 3
+                tm = self.solver.timing[-1] if self.hil else (float("nan"),) * 3
+                self.logs["stages"].append([job["k"], job["m_tick0"], job["m_n2b"], job["m_tick1"], w0, mk[1], mk[2],
+                                            time.monotonic(), *tm, mk[0]])
+                if not self.tick_logs:
+                    continue
                 # solver inputs and outputs (arithmetic check, horizon model check), predicted positions (plan error)
                 self.logs["solves"].append([job["k"], job["t_apply"], *job["x_pred"], *u_curr, *warm.ravel(),
                                             *useq.ravel(), *job["xref"].ravel(), *states[:, 0:3].ravel(), J])
@@ -559,6 +680,15 @@ def run(a) -> int:
                     return None
                 kd = due[-1]
                 ok = [k for k in due if k in self.plans and self.plans[k][1] <= self.expected[k] + 1e-9]
+                if ok:
+                    # (2026-12-06, go-node-speed-hilk 3.2) drop ticks older than ok[-1]: every later query (this
+                    # stream at a later time, the tick at its t_apply, N2b after the last stream row) asks about a
+                    # time >= now, where ok[-1] still qualifies, so an older plan can never be the latest one again;
+                    # ok[-1] and kd stay. Keeps the scans here, in the tick and in N2b short instead of growing.
+                    for kk in [kk for kk in self.expected if kk < ok[-1]]:
+                        del self.expected[kk]
+                    for kk in [kk for kk in self.plans if kk < ok[-1]]:
+                        del self.plans[kk]
                 newly = kd not in self.hil_counted
                 self.hil_counted.add(kd)
                 why = ("timeout" if kd in self.hil_to else "late" if kd in self.plans or kd in self.inflight
@@ -584,13 +714,14 @@ def run(a) -> int:
         def nmpc_setpoint(self, now):
             if self.hil:
                 return self.hil_setpoint(now)
-            with self.lock:
-                due = [k for k, ta in self.expected.items() if ta <= now]
-                if not due:
+            node_now = now
+            with self.lock:                          # link_stress.due_plan: the rule, and the uplink accounting
+                kd, on_time, now = LS.due_plan(self.expected, {kk: v[1] for kk, v in self.plans.items()}, node_now,
+                                               a.stream_lead)
+                if kd is None:
                     return None
-                kd = max(due)
                 entry = self.plans.get(kd)
-            if entry is None or entry[1] > self.expected[kd] + 1e-9:
+            if entry is None or not on_time:
                 self.missed += 1
                 self.sup.deadline_missed(now, f"plan {kd} not ready by t_apply {self.expected[kd]:.3f}")
                 return "missed"
@@ -598,6 +729,8 @@ def run(a) -> int:
 
         # ------------------------------------------------------------ 50 Hz stream (never blocks)
         def stream(self):
+            self.drain_down()
+            self.drain_up()
             now = self.now()
             st = self.status
             if self.phase == "done":
@@ -679,7 +812,7 @@ def run(a) -> int:
                         self.end_p, self.end_yaw = axis_plan()[-1][2], axis_plan()[-1][3]
                     self.set_phase("hold_end")
                 elif a.mode in ("b0", "b1"):
-                    r = REF.ref_at(a.ref, ta, a.yaw_mode)
+                    r = REF.ref_at(a.ref, ta + a.stream_lead, a.yaw_mode)   # stress: ahead by the uplink median
                     self.send(r.p, r.v, r.yaw, 0, r.a if a.mode == "b1" else None)
                     return
                 elif a.mode in ("excite", "excite_hi"):
@@ -726,7 +859,10 @@ def run(a) -> int:
                 if now - self.phase_t0 >= HOLD_END_S:          # (t_ph is stale when active ended this call)
                     self.set_phase("land")
 
-    rclpy.init()
+    # HIL-K retry (3.2 step 4): --clock-topic remaps the node's sim-time source (e.g. /clock_thin from clock_relay.py)
+    rclpy.init(args=["--ros-args", "-r", f"/clock:={a.clock_topic}"] if a.clock_topic else None)
+    if a.switch_interval > 0:              # (2026-12-06, go-node-speed-hilk 3.2) how soon a waiting thread (the solve
+        sys.setswitchinterval(a.switch_interval)   # worker on a reply or a new job) gets the GIL; scheduling only
     node = Arena()
     t_wall0 = time.monotonic()
     try:
@@ -749,6 +885,7 @@ def run(a) -> int:
                 "solver": (f"board {a.remote}" if node.hil else a.solver) if nmpc else None,
                 "weights": a.weights if cl else None,
                 "nu": PLM.NU if cl else 4, "charge_mode": a.charge_mode if nmpc else None,
+                "charge_times": a.charge_times, "switch_interval": a.switch_interval,
                 "lead": a.lead, "stall": [a.stall_at, a.stall_s], "ref_start": bool(a.ref_start),
                 "state_est": a.state_est if cl else None, "state_est_L_px4_s": SE.L_PX4 if cl and a.state_est == "n2b" else None,
                 "state_est_ticks": {"n2b": node.n2b_used, "fallback": node.n2b_fallback} if cl and a.state_est == "n2b" else None, "start": [*p_start, yaw_start], "active_s": active_s,
@@ -760,8 +897,15 @@ def run(a) -> int:
                 "nmpc": {"ticks": node.k, "missed_deadlines": node.missed, "overruns_skipped": node.overruns,
                          "solves": int(len(tl))} if nmpc else None,
                 "hil": hil_summary(node, a) if nmpc and node.hil else None,
+                "staleness": {"limits_s": {"odom": a.stale_odom, "acc": a.stale_acc}, "ticks": a.stale_ticks,
+                              **node.stale.counts},
+                "stress": stress_summary(node, a),
+                "tick_cpu": LS.chain_summary([r[7] for r in node.logs["tickx"]]),
+                "tick_wall": LS.chain_summary([r[13] for r in node.logs["tickx"]]),
+                "n2b_wall": LS.chain_summary([r[8] for r in node.logs["tickx"] if r[8] > 0]),
                 "events": node.events, "active_t0": node.active_t0,
                 "net_contacts": {"n_samples": len(node.contacts), "first": node.contacts[0] if node.contacts else None},
+                "gt_off": bool(a.gt_off), "clock_topic": a.clock_topic or "/clock",
                 "log_columns": {
                     "odom": "t_recv_sim t_recv_wall t_px4 t_px4_sample valid x(12)",
                     "gt": "t_sim x y z qw qx qy qz (ENU / FLU->ENU)",
@@ -771,7 +915,15 @@ def run(a) -> int:
                              "x_meas(12) x_pred(12) u0(4)",
                     "status": "t_sim nav_state arming_state failsafe", "fs": "t_sim offboard_lost local_pos_invalid",
                     "solves": "k t_apply x_pred(12) u_curr(4) warm(25x4) useq(25x4) xref(25x12) plan_xyz(26x3) J",
-                    "hil": "k t_apply wall_start wall_end timed_out rtt_s t_compute_s t_hw_s"}}
+                    "hil": "k t_apply wall_start wall_end timed_out rtt_s t_compute_s t_hw_s",
+                    "tickx": "k t_tick t_meas odom_age acc_age stale_acc n2b_attempted cpu_tick_s n2b_wall_s charge_node "
+                             "charge_solve charge_up chain(t_apply - t_meas) wall_tick_s",
+                    "lpos": "t_avail t_px4 t_px4_sample", "timesync": "t_sim t_px4 remote observed_offset "
+                    "estimated_offset rtt (s)", "uplink": "t_release(PX4 receive) t_setpoint_stamp",
+                    "mocap": "t_recv_sim t_recv_wall_monotonic t_capture",
+                    "stages": "k m_tick0 n2b_s m_tick1 m_job0 m_sent m_reply m_ready rtt_s t_compute_s t_hw_s m_call "
+                              "(monotonic s; HIL: request built from m_call, sent at m_sent (by the tick since "
+                              "2026-12-06), reply read at m_reply, by hil_link.RemoteSolver)"}}
         if a.mode == "b1":
             info["log_columns"]["accff"] = "t_sim a_ff_enu(3) a_ff_ned(3, as sent)"
         (out / "arena.json").write_text(json.dumps(info, indent=1, default=float))
@@ -780,6 +932,17 @@ def run(a) -> int:
         node.destroy_node()
         rclpy.shutdown()
     return 0 if (node.result or {}).get("outcome") == "complete" else 2
+
+
+def stress_summary(node, a) -> dict:
+    """The emulation's configuration and its realized delays; the realized chain t_apply - t_meas per solved tick."""
+    def realized(q):
+        return LS.chain_summary([r[1] - r[0] for r in q.realized]) if q is not None else None
+    return {"active": node.stress, "down_odom": a.stress_down_odom, "down_lpos": a.stress_down_lpos,
+            "node_s": a.stress_node, "solve": a.stress_solve, "up": a.stress_up, "stream_lead_s": a.stream_lead,
+            "realized_down_odom": realized(node.q_odom), "realized_down_lpos": realized(node.q_lpos),
+            "realized_up": realized(node.q_up),
+            "chain_t_apply_minus_t_meas": LS.chain_summary([r[12] for r in node.logs["tickx"] if np.isfinite(r[12])])}
 
 
 def hil_summary(node, a) -> dict:
@@ -832,6 +995,29 @@ def main(argv=None) -> int:
     ap.add_argument("--remote-deadline", type=float, default=0.05, help="HIL: s (wall) per solve; later = miss")
     ap.add_argument("--hil-max-consecutive", type=int, default=3, help="HIL: consecutive misses that end the trial")
     ap.add_argument("--hil-max-miss-frac", type=float, default=0.01, help="HIL: missed-tick fraction = link failure")
+    # 2026-12-06 (go-k2-hilk-delay-stress section 3): the vehicle node's staleness limits (px4cl mode) and the
+    # delay-stress emulation (link_stress.py; every flag off by default)
+    ap.add_argument("--stale-odom", type=float, default=0.030, help="s: odometry older than this at a tick = stale")
+    ap.add_argument("--stale-acc", type=float, default=0.080, help="s: ax/ay older than this = stale (N2b fallback)")
+    ap.add_argument("--stale-ticks", type=int, default=3, help="consecutive stale ticks -> supervisor hold and land")
+    ap.add_argument("--stress-down-odom", default=None, help="stress: odometry delivery delay (link_stress.Dist spec)")
+    ap.add_argument("--stress-down-lpos", default=None, help="stress: vehicle_local_position delivery delay")
+    ap.add_argument("--stress-node", type=float, default=0.0, help="stress: s of node time added to the charge")
+    ap.add_argument("--stress-solve", default=None, help="stress: solve-time sample file for the charge")
+    ap.add_argument("--stress-up", default=None, help="stress: setpoint delivery delay to PX4 (also in the charge)")
+    ap.add_argument("--stream-lead", type=float, default=0.0,
+                    help="s: setpoints are sent this far ahead (b0/b1: the reference; px4cl: the plan in force)")
+    # 2026-12-06 (go-dstress-hilk-retry section 3.2 step 4): switchable HIL-K fixes, both off by default
+    ap.add_argument("--gt-off", action="store_true",
+                    help="no ground-truth subscription (HIL-K: net contact is judged from the PC recording)")
+    ap.add_argument("--clock-topic", default=None, help="remap /clock (HIL-K: /clock_thin from clock_relay.py)")
+    ap.add_argument("--charge-times", default=None,
+                    help="CSV (relative to app/x500) of solve-part charge samples instead of the board solve times "
+                         "(HIL-K: the board's measured d_node + RTT); the charge stays sample + T_HOST_PX4")
+    ap.add_argument("--switch-interval", type=float, default=0.0,
+                    help="s: sys.setswitchinterval for the node process (0 = Python's default, 5 ms)")
+    ap.add_argument("--no-tick-logs", action="store_true",
+                    help="(profiling) skip the per-tick solves/ticks/tickx rows; the stream and stages logs stay")
     a = ap.parse_args(argv)
     if a.remote and a.mode != "px4cl":
         ap.error("--remote needs --mode px4cl")

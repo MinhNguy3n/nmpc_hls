@@ -59,6 +59,7 @@ SAT = 0x7FFFFFFF
 TICKS = (400, 500, 600, 700)
 RUNS = {"w3": ("run_new_20261204_1856", "records.txt", 3), "w8": ("run_new_w8", "records.txt", 8),
         "hil": ("run_new_w8_hil", "records_hil.txt", 8)}
+FLAG_RUN = ("run_new_w8_flags", "records_flags.txt", 8)
 
 
 def hil_records() -> list[dict]:
@@ -77,6 +78,36 @@ def hil_records() -> list[dict]:
         c1 = [c0[0]] + [c0[1 + (p % (S - 1))] for p in range(1, S)]
         out.append({"run": run.name, "k": int(ks[i]), "k_rule": k0, "J_pl": float(so["J"][i, 0]),
                     "x": so["x_pred"][i], "xref": so["xref"][i].reshape(NH, NX), "c0": np.array(c0), "c1": np.array(c1)})
+    return out
+
+
+FLAG_TICKS = (("R1", 786), ("R1", 237), ("R2", 400), ("R2", 567), ("R2", 600), ("R2", 700))
+
+
+def board_grid(v) -> np.ndarray:
+    """What the board's PL holds for values the HIL client sent: hil_link formats each value with %.9g, the driver
+    (nmpc_overlay.encode_fixed) stores ceil(v * 2^15) as Q17.15. Returned as exact multiples of 2^-15."""
+    return np.ceil(np.array([float(f"{x:.9g}") for x in np.ravel(v)]) * 2 ** 15) / 2 ** 15
+
+
+def flag_records() -> list[dict]:
+    """go-k2-hilk-delay-stress section 2: board against RTL. Particle 0 = the applied board plan (snapped to Q17.15:
+    the server returned it as %.9g of the PL's words); x_curr and xref = the board's own Q17.15 inputs (board_grid),
+    so the testbench's ap_fixed conversion is exact and the RTL sees what the PL saw. Particles 1..9 = the plan + N(0, 1)
+    noise (RNG seed 7 + record), on the grid; call 1 as H1."""
+    out = []
+    for r, (ref, k0) in enumerate(FLAG_TICKS):
+        run = A5.A3.latest(f"hilw8_c3n_{ref}_seed6_*")
+        so = A5.unpack_solves(np.load(run / "solves.npz")["a"], NU)
+        i = int(np.where(so["k"][:, 0].astype(int) == k0)[0][0])
+        plan = np.round(so["useq"][i] * 2 ** 15) / 2 ** 15
+        rng = np.random.default_rng(7 + r)
+        c0 = [plan] + [np.round(np.clip(plan + rng.normal(0, 1.0, plan.shape), -100, 100) * 2 ** 15) / 2 ** 15
+                       for _ in range(S - 1)]
+        c1 = [c0[0]] + [c0[1 + (p % (S - 1))] for p in range(1, S)]
+        out.append({"run": run.name, "ref": ref, "k": k0, "J_pl": float(so["J"][i, 0]),
+                    "x": board_grid(so["x_pred"][i]), "xref": board_grid(so["xref"][i]).reshape(NH, NX),
+                    "c0": np.array(c0), "c1": np.array(c1)})
     return out
 
 
@@ -184,10 +215,49 @@ def evaluate() -> dict:
     return res
 
 
+def flag_evaluate() -> dict:
+    """RTL J of particle 0 (call 0) vs the board's J_pl and vs the bench half C cost on the same (board-grid) inputs, in
+    exact LSB. Reading (fixed in the handoff): RTL == J_pl on all ticks -> "board = its RTL"; any tick RTL != J_pl ->
+    a board-side mismatch: stop and report."""
+    rd = COSIM / FLAG_RUN[0]
+    R, C = dump(rd / "rtl_out.txt"), dump(rd / "csim_out.txt")
+    recs = read_records(COSIM / FLAG_RUN[1])
+    prov = json.loads((COSIM / "records_flags.json").read_text())["ticks"]
+    half = BP.binary(8, half=True, point="x500_est_h0", clamp="axis")
+    rows = []
+    for r, (rc, pv) in enumerate(zip(recs, prov)):
+        jb = AC.run_tool(half, ["cost"], [*rc["x"], *rc["xref"].ravel(), *rc["c0"][0].ravel()])["J"][0]
+        rtl, csim = R[(r, 0, 0)], C[(r, 0, 0)]
+        pl = int(round(pv["J_pl"] / LSB))
+        rows.append({"ref": pv["ref"], "k": pv["k"], "J_pl_lsb": pl, "J_rtl_lsb": rtl, "J_cosim_c_lsb": csim,
+                     "J_half_lsb": int(round(jb / LSB)), "rtl_eq_pl": rtl == pl,
+                     "rtl_minus_pl": rtl - pl, "rtl_minus_half": rtl - int(round(jb / LSB))})
+    eq = all(x["rtl_eq_pl"] for x in rows)
+    res = {"label": "bench: board J_pl vs the evaluator RTL (cosim) on the board's own inputs", "rows": rows,
+           "reading": "board = its RTL" if eq else "board-side mismatch: RTL != J_pl on some tick (stop and report)"}
+    (LOGS / "v2_flag_rtl.json").write_text(json.dumps(res, indent=1))
+    return res
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("records", "evaluate"))
+    ap.add_argument("what", choices=("records", "evaluate", "flag-records", "flag-evaluate"))
     a = ap.parse_args(argv)
+    if a.what == "flag-records":
+        recs = flag_records()
+        with open(COSIM / FLAG_RUN[1], "w") as f:
+            for r in recs:
+                f.write(" ".join(repr(float(v)) for v in [*r["x"], *r["xref"].ravel(), *r["c0"].ravel(),
+                                                           *r["c1"].ravel()]) + "\n")
+        (COSIM / "records_flags.json").write_text(json.dumps(
+            {"label": "bench inputs: HIL W8 + C3N seed-6 ticks, the board's own Q17.15 inputs (board_grid) and plans",
+             "ticks": [{"run": r["run"], "ref": r["ref"], "k": r["k"], "J_pl": r["J_pl"]} for r in recs]}, indent=1))
+        print(json.dumps([{"ref": r["ref"], "k": r["k"], "J_pl": r["J_pl"]} for r in recs]))
+        return 0
+    if a.what == "flag-evaluate":
+        res = flag_evaluate()
+        print(json.dumps(res, indent=1, default=float))
+        return 0
     if a.what == "records":
         recs = hil_records()
         with open(COSIM / "records_hil.txt", "w") as f:

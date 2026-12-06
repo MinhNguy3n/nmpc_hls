@@ -12,10 +12,12 @@ ticks of the T1 and H0 W3 runs pooled, 5 ms grid) and fixed for N1; never refitt
 
 from __future__ import annotations
 
+import bisect
 import math
 
 import numpy as np
 
+import px4cl_fast as F
 import px4cl_model as M
 
 L_PX4 = 0.010
@@ -27,7 +29,12 @@ def interp(t: float, ts, vals) -> np.ndarray:
 
 
 def propagate(x0, t0: float, t1: float, sp_at) -> np.ndarray:
-    """The solver form from t0 to t1 (RK4, n = ceil((t1 - t0) / 10 ms) equal steps); at each step the p_sp state and
+    """propagate_ref, computed by px4cl_fast.propagate (bit-identical, plain floats; go-node-speed-hilk 3.2)."""
+    return F.propagate(x0, t0, t1, sp_at)
+
+
+def propagate_ref(x0, t0: float, t1: float, sp_at) -> np.ndarray:
+    """The reference. The solver form from t0 to t1 (RK4, n = ceil((t1 - t0) / 10 ms) equal steps); at each step the p_sp state and
     v_sp are the setpoint in force at the step's start (sp_at)."""
     x = np.asarray(x0, float).copy()
     if t1 <= t0:
@@ -63,9 +70,12 @@ def n2b_state(t_meas: float, t_apply: float, odom_t, odom_p, odom_v, acc_t, acc_
 
 def sp_from_log(t_sp, p_sp, v_sp):
     """sp_at for logged (or buffered) setpoints: the last one stamped at or before t (the first one before them all)."""
-    t_sp = np.asarray(t_sp, float)
+    tl = np.asarray(t_sp, float).tolist()
+    last = len(tl) - 1
 
     def sp_at(t):
-        j = int(np.clip(np.searchsorted(t_sp, t, side="right") - 1, 0, len(t_sp) - 1))
+        # = int(np.clip(np.searchsorted(t_sp, t, side="right") - 1, 0, len(t_sp) - 1)) on the sorted times, by bisect
+        # (2026-12-06, go-node-speed-hilk 3.2; test_px4cl_fast checks the index on random cases)
+        j = min(max(bisect.bisect_right(tl, t) - 1, 0), last)
         return p_sp[j], v_sp[j]
     return sp_at

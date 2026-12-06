@@ -98,6 +98,15 @@
     - (iii) the TELEM2 one-way times at p99 matter as much as the solve.
 - **(P):** the same plus two Wi-Fi traversals and the KV260 ↔ PC clock error, which is **above 50 ms at p99** with any realistic Wi-Fi tail. One more reason for (K).
 
+**Correction (2026-12-06, from the delay-stress block's chain breakdown, `analyze_dstress.py predict`):** the (K) sum above undercounts the chain.
+- **What it left out: the age of the newest odometry sample when a tick starts.**
+  - At 100 Hz the newest sample is up to one period (10 ms) old before it is even sent, and the tick falls at an arbitrary phase.
+  - Measured in SITL: 8 ms median, 16 ms p99 nominally. With the link's downlink delay added: **16 ms median, 24 ms p99**, where the sum above counted 11.3 + 1 = 12.3 ms at p99.
+- **What it underestimated: the solve.** The sum used the server's compute time (20.8 ms p99). A node that calls the server pays the round trip: HIL W8 measured 23.2 ms p99 over the cable. In (K) on localhost it should lie between the two.
+- **Replayed chain** (age + 12 ms node + HIL round trip + an uplink equal to the downlink): **54 ms median, 66 ms p99, 72 ms max.**
+- **Consequence for (K):** at p99 the chain is longer than the 50 ms tick. Its components still fit in a tick: node + solve + uplink ≤ 50 ms from the tick's start, because the sample age is spent before the tick begins. So the plan reaches PX4 before the next tick starts. The SITL charge must still be re-derived from the measured chain (§6.2).
+- **Labels:** the downlink is measured (bench, props off); the node time is HIL-K's to measure; the uplink is a guess.
+
 **What the node logs per tick, so that offsets and drift show in the analysis:**
 - **Every PX4 message received:** t_receive (node clock), `timestamp`, `timestamp_sample`, and the agent's timesync offset at that time.
 - **Every solve:** t_meas, t_apply, the send and reply times, the server's compute and PL times, held or missed.
@@ -283,6 +292,19 @@
 | 11 | New PX4CL point; SIL C3N vs B1 on it (N1 design); rebuild if the engine headers change (W8 flow, isolated copies) | PC + server build | `fpga-submit` | "acceptable" or "better" vs B1 in SIL, no tilt stops | yes |
 | 12 | Bench by rule v2; HIL (or HIL-K) on the new point | B + PC | Board session | Rule v2 passes; HIL matches SIL | yes |
 | 13 | First NMPC flight: 1.5 m circle at 0.3 m/s at 1.5 m height (procedure §11 conditions) | L | The flight, safety pilot, spotter, written plan | Complete inside the envelope; no supervisor stop; B1 flown on the same reference | yes |
+
+**Open items for step 4 (recorded 2026-12-06, go-node-speed-hilk section 1):**
+- **One ROS distro for every DDS participant on the vehicle's side,** including whatever forwards the mocap pose to the
+  board. The board's Humble is the reference unless the user decides otherwise.
+  - **Why:** in HIL-K (Humble on the board, Jazzy on the PC) the data topics match (identical md5 for all 9 types,
+    0 decode errors over 5 835 messages), but the board logs one "sequence size exceeds remaining buffer" per Jazzy
+    participant at node start. That is `ros_discovery_info`: `rmw_dds_common/Gid` is `char[24]` in Humble (checked on the
+    board) and `char[16]` in Jazzy. Recorded as an exception for HIL-K, not fixed there.
+- **The node's own time on the A53** (d_node in §2's budget), measured 2026-12-06 by the board's live replay of the
+  sped-up node (bench, board, replayed HIL W8 inputs, RTF 1; `node_speed_eval.json`): **d_node 7.7 ms median,
+  10.6 ms p99** (max 41.6 ms, one N2b spike), within the assumed 12 ms, so the delay-stress block stands. Ready
+  (d_node + RTT) 31.9 / 34.7 ms; the RTT's overhead over the server's compute 3.0 / 4.0 ms (target 3 ms, not met;
+  mostly outside the node). The node before the speed-up: d_node 50 / 91 ms.
 
 **Labels throughout:**
 - Steps 1–12 are SIL, HIL in SITL, bench or lab identification.

@@ -30,6 +30,7 @@ REMOTE=${REMOTE:-}                       # H2 (2026-12-05): HOST:PORT of the KV2
 TAG=${TAG:-${MODE}_${REF}_seed${SEED}}
 OUT=~/logs/x500_sitl/${STAGE:-s2}_${TAG}_$(date +%Y%m%d_%H%M%S)
 mkdir -p "$OUT"
+[ -n "${NODE_ARGS:-}" ] && echo "$NODE_ARGS" > "$OUT/node_args.txt"   # 2026-12-06: the extra arena_node flags
 PX4_DIR=~/px4/PX4-Autopilot
 B=$PX4_DIR/build/px4_sitl_default
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -72,13 +73,39 @@ PIDS+=($!)
 python3 -u -B "$HERE/mocap_node.py" --seed "$SEED" --gt-topic "$GT" --out "$OUT" > "$OUT/mocap.log" 2>&1 &
 MOCAP_PID=$!
 PIDS+=($MOCAP_PID)
-python3 -u -B "$HERE/arena_node.py" --mode "$MODE" --ref "$REF" --yaw-mode "$YAW_MODE" --seed "$SEED" \
+# HIL-K (2026-12-06): HILK=1 runs the node on the KV260 through hilk_client.py (the board's hilk_runner.py), with the
+# same arguments; the board returns the run folder into $OUT. Otherwise the node runs here.
+# HIL-K retry (go-dstress-hilk-retry 3.2 steps 3-4): with HILK=1 the PC recorder (hilk_recorder.py) runs for the
+# whole run; switches: HILK_CHECK=S (a decode check of S s on the board before the run), GT_OFF=1 (no ground-truth
+# subscription on the board; truth from the PC recording), CLOCK_RELAY=1 (the board's node takes /clock_thin).
+REC_PID=
+if [ "${HILK:-0}" = 1 ]; then
+  CLOCK_T=/clock
+  if [ "${CLOCK_RELAY:-0}" = 1 ]; then
+    python3 -u -B "$HERE/clock_relay.py" > "$OUT/clock_relay.log" 2>&1 &
+    PIDS+=($!)
+    CLOCK_T=/clock_thin; NODE_ARGS="${NODE_ARGS:-} --clock-topic /clock_thin"
+  fi
+  [ "${GT_OFF:-0}" = 1 ] && NODE_ARGS="${NODE_ARGS:-} --gt-off"
+  [ -n "${NODE_ARGS:-}" ] && echo "$NODE_ARGS" > "$OUT/node_args.txt"
+  python3 -u -B "$HERE/hilk_recorder.py" --gt-topic "$GT" --clock-topic "$CLOCK_T" --out "$OUT" > "$OUT/recorder.log" 2>&1 &
+  REC_PID=$!
+  PIDS+=($REC_PID)
+  LAUNCH=(python3 -u -B "$HERE/hilk_client.py" --run-id "$TAG" --out "$OUT" --check-first "${HILK_CHECK:-0}" --)
+  LOGF="$OUT/hilk_client.log"
+else LAUNCH=(python3 -u -B "$HERE/arena_node.py"); LOGF="$OUT/arena.log"; fi
+"${LAUNCH[@]}" --mode "$MODE" --ref "$REF" --yaw-mode "$YAW_MODE" --seed "$SEED" \
   --solver "$SOLVER" --charge-mode "$CHARGE" --duration "$DURATION" --stall-at "$STALL_AT" --stall-s "$STALL_S" --lead "$LEAD" --weights "$WEIGHTS" --px4cl-point "$PX4CL_POINT" \
-  --gt-topic "$GT" --out "$OUT" $([ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote "$REMOTE") $([ -n "${REMOTE_MODEL:-}" ] && [ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote-model "$REMOTE_MODEL") $([ "${REF_START:-0}" = 1 ] && echo --ref-start) --state-est "${STATE_EST:-node}" 2>&1 | tee "$OUT/arena.log" \
+  --gt-topic "$GT" --out "$OUT" $([ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote "$REMOTE") $([ -n "${REMOTE_MODEL:-}" ] && [ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote-model "$REMOTE_MODEL") $([ "${REF_START:-0}" = 1 ] && echo --ref-start) --state-est "${STATE_EST:-node}" ${NODE_ARGS:-} 2>&1 | tee "$LOGF" \
   | grep -E "phase|supervisor|done|axis|cut|HIL|\{\"result"
 rc=${PIPESTATUS[0]}
 kill -INT $MOCAP_PID 2>/dev/null; sleep 2
-echo "arena_node exit code: $rc (0 complete, 2 failed/incomplete)"
+if [ -n "$REC_PID" ]; then                 # stop the recorder (it writes on SIGINT), then the truth substitution
+  kill -INT $REC_PID 2>/dev/null
+  for _ in $(seq 40); do kill -0 $REC_PID 2>/dev/null || break; sleep 0.5; done
+  python3 -B "$HERE/hilk_client.py" --run-id "$TAG" --out "$OUT" --substitute-only >> "$LOGF" 2>&1
+fi
+echo "arena_node exit code: $rc (exit codes: 0 = complete, 2 = failed or incomplete, 3 = HIL-K not accepted)"
 find "$B/rootfs/log" -name '*.ulg' -newer "$OUT/.start" -exec cp {} "$OUT/" \; 2>/dev/null
 grep -E "WARN|ERROR" "$OUT/px4.log" | head -40 > "$OUT/px4_warnings.txt"
 exit $rc

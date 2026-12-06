@@ -1,0 +1,41 @@
+{
+ "label": "bench inputs: HIL W8 + C3N seed-6 ticks, the board's own Q17.15 inputs (board_grid) and plans",
+ "ticks": [
+  {
+   "run": "hilw8_c3n_R1_seed6_20261205_204339",
+   "ref": "R1",
+   "k": 786,
+   "J_pl": 0.008148
+  },
+  {
+   "run": "hilw8_c3n_R1_seed6_20261205_204339",
+   "ref": "R1",
+   "k": 237,
+   "J_pl": 0.003448
+  },
+  {
+   "run": "hilw8_c3n_R2_seed6_20261205_205204",
+   "ref": "R2",
+   "k": 400,
+   "J_pl": 0.008087
+  },
+  {
+   "run": "hilw8_c3n_R2_seed6_20261205_205204",
+   "ref": "R2",
+   "k": 567,
+   "J_pl": 0.009705
+  },
+  {
+   "run": "hilw8_c3n_R2_seed6_20261205_205204",
+   "ref": "R2",
+   "k": 600,
+   "J_pl": 0.002014
+  },
+  {
+   "run": "hilw8_c3n_R2_seed6_20261205_205204",
+   "ref": "R2",
+   "k": 700,
+   "J_pl": 0.00174
+  }
+ ]
+}

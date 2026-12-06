@@ -26,6 +26,17 @@ def test_k_is_fixed():
     assert isinstance(BF.K_LSB, int) and BF.K_LSB >= 1
 
 
+def test_snap_recovers_the_q17_15_value_from_decimal_text():
+    rng = np.random.default_rng(1)
+    for n in [0, 1, 2, 3, 113, 115, 267, 270, *rng.integers(0, 2 ** 31 - 1, 2000)]:
+        J = int(n) * L
+        for txt in (f"{J:.6f}", repr(J)):        # %.6f: px4cl_server.py's "Jrecomputed" and main_hls_validate's "J"
+            assert BF.snap(float(txt)) == J
+    assert BF.snap(0.003448) == 113 * L and BF.snap(0.00351) == 115 * L      # HIL R1 k 237: exactly 2 LSB
+    assert BF.snap(0.008148) == 267 * L and BF.snap(0.00824) == 270 * L      # HIL R1 k 786: exactly 3 LSB
+    assert BF.snap(float(f"{33542.741943359375:.9g}")) != 33542.741943359375  # a 9-significant-digit text is not enough
+
+
 def test_logic_floor_and_away_from_the_box():
     k = BF.K_LSB
     far = np.full(25, 0.5)

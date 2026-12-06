@@ -1,0 +1,6 @@
+# Delay-stress SIL, section 3 stop criterion (go-k2-hilk-delay-stress): the new node code with every stress flag off
+# (staleness limits on, as the vehicle node), C3N seed 6, R1 and R2; each within 1 cm of N1's C3N seed 6.
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0.
+# STAGE TAG MODE REF SEED LEAD_S [WEIGHTS REFSTART STATEEST [EXTRA]]
+dstress anchor_c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b
+dstress anchor_c3n_R2_seed6 px4cl R2 6 0.0 8 1 n2b

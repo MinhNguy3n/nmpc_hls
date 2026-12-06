@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import build_px4cl as BP  # noqa: E402
 import planner as PL  # noqa: E402
+import px4cl_fast as F  # noqa: E402
 import px4cl_model as M  # noqa: E402
 
 NH, NU, TS = 25, 3, 0.05
@@ -63,7 +64,8 @@ class Solver(PL.Solver):
 
 
 def rollout(x0, useq) -> np.ndarray:
-    return M.solver_rollout(x0, useq, TS)
+    """= M.solver_rollout(x0, useq, TS), computed by px4cl_fast (bit-identical; go-node-speed-hilk 3.2)."""
+    return F.solver_rollout(x0, useq, TS)
 
 
 def diagnostics(useq, states) -> dict:
