@@ -29,9 +29,9 @@ and rule on overlay-px4cl-w8: 100 records (RNG seed 2026) from C3's (c) evaluati
 binaries, reference w8_arith_check_px4cl.json (arith_check_px4cl.py --w8), output w8_bench_replay.json. The server
 must report model=px4cl_x500_est_h0_W8_axis (the overlay's manifest), or nothing is sent.
 
-Edge flips (2026-12-05, go-hil-w8-c3n section 3): every record now saves the board plan u, and the consistency check
-is also scored by bench_flags.py ("consistency_edge_rule": within / edge flips / other flags; passes if no other
-flag). The original 1 % summary ("implementation_consistency") is kept as before.
+Consistency (2026-12-06): every record saves the board plan u, and the consistency check is scored by bench_flags.py
+under rule v2 ("consistency_edge_rule": within / edge flips / flags; passes if no flag; go-rule-v2-real-link section
+2). The original 1 % summary ("implementation_consistency") is kept as before.
 """
 
 from __future__ import annotations
@@ -100,6 +100,7 @@ def main(argv=None) -> int:
         raise SystemExit(f"the sampled records differ from {ref_file.name}: not the same inputs")
 
     box = BP.O2_SETS[w][4] if w in BP.O2_SETS else 1.2233   # the a_x/a_y box of the build's weights
+    bins = BF.binaries(w, POINT, CLAMP)                      # rule v2: the bench half binary and its box-shifted copies
     rs = HL.RemoteSolver(a.host, a.port, seed=1, timeout_s=a.timeout)
     print(f"server backend {rs.backend}, model {rs.model}, config {rs.config}; {len(samples)} records", flush=True)
     if model and rs.model != model:
@@ -128,7 +129,7 @@ def main(argv=None) -> int:
                "d_p25_bf": d("float", "p25", p25), "d_p25_ff": r1["d_p25_ff"],
                "impl_abs": abs(J_hw - jh), "impl_rel": abs(J_hw - jh) / max(abs(jh), 1e-9),
                "u": np.asarray(u).ravel().tolist(),
-               "edge_rule": BF.check_plan(half, s["x"], xref, u, J_hw, box, J_half=jh)}
+               "edge_rule": BF.check_plan(bins, s["x"], xref, u, J_hw, box, J_half=jh)}
         recs.append(rec)
         print(f"{i + 1}/{len(samples)} {time.time() - t0:.0f} s  J_hw {J_hw:.4f} J_half(b) {jh:.4f}  d_cost bf "
               f"{rec['d_cost_bf']:.4f} ff {rec['d_cost_ff']:.4f}  d_v0 bf {1e3 * rec['d_sp_bf']:.1f} ff "

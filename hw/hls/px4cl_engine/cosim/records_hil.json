@@ -1,0 +1,30 @@
+{
+ "label": "bench inputs from the HIL W8 + C3N R2 seed-6 run (Gazebo SITL plant, board plans)",
+ "rule": "ticks 400, 500, 600, 700; a tick with PL J >= 0.01 -> the next with J < 0.01",
+ "records": [
+  {
+   "run": "hilw8_c3n_R2_seed6_20261205_205204",
+   "k": 400,
+   "k_rule": 400,
+   "J_pl": 0.008087
+  },
+  {
+   "run": "hilw8_c3n_R2_seed6_20261205_205204",
+   "k": 567,
+   "k_rule": 500,
+   "J_pl": 0.009705
+  },
+  {
+   "run": "hilw8_c3n_R2_seed6_20261205_205204",
+   "k": 600,
+   "k_rule": 600,
+   "J_pl": 0.002014
+  },
+  {
+   "run": "hilw8_c3n_R2_seed6_20261205_205204",
+   "k": 700,
+   "k_rule": 700,
+   "J_pl": 0.00174
+  }
+ ]
+}

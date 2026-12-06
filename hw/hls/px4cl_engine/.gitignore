@@ -16,3 +16,4 @@ ip_repo_w*/
 hls_build_w*/
 w8_hls.log
 cosim/run_w8.log
+cosim/run_w8_hil.log

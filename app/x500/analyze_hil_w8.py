@@ -20,7 +20,8 @@ N1's C3N arm, with --remote 10.42.0.29:5760 (hold the previous plan on a miss; 3
             ticks; missed = held ticks; timeouts), the live starting-state errors, and the same-input check on 200
             ticks (RNG seed 2026) of each seed-6 HIL run: half C solve (PSO seed 1 + i), float solves (1 + i, 1001 + i);
             cost (float evaluator) and v_sp,0 of board vs float, board vs half and float vs float (median, p90); the
-            consistency check PL J vs half C cost of the applied plan, edge flips apart (bench_flags.py).
+            consistency check PL J vs half C cost of the applied plan, edge flips apart (bench_flags.py; rule v2 since
+            2026-12-06, v1 in the HIL STOP).
 
     /usr/bin/python3 -s app/x500/analyze_hil_w8.py spec|plumb|evaluate
 """
@@ -128,7 +129,7 @@ def same_inputs(run: Path, n: int, half: Path, flt: Path) -> dict:
         d["sp_bf"].append(float(np.linalg.norm(v0 - sol["float"][1])))
         d["sp_bh"].append(float(np.linalg.norm(v0 - sol["half"][1])))
         d["sp_ff"].append(float(np.linalg.norm(sol["float"][1] - sol["float2"][1])))
-        c = BF.check_plan(half, x, xref, ub, float(S["J"][j, 0]), BOX, J_half=jbh)
+        c = BF.check_plan(BF.binaries(8), x, xref, ub, float(S["J"][j, 0]), BOX, J_half=jbh)
         checks.append({**c, "k": int(S["k"][j, 0])})
     q = lambda v: {"median": float(np.median(v)), "p90": float(np.percentile(v, 90)), "max": float(np.max(v))}  # noqa: E731
     return {"run": run.name, "n": len(idx), **{k: q(v) for k, v in d.items()},

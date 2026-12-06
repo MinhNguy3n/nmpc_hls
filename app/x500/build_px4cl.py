@@ -128,15 +128,29 @@ _RNG_CTOR_SKIP = ("pseudoRand_gen()\n{\n    const char *skip = getenv(\"GRNG_SKI
                   "        else { this->core_index = 0; flag = !flag; }\n    }\n}")
 
 
-def _tag(point: str, clamp: str, evaluator: str = "deployed", rng: str = "crand", dump: bool = False) -> str:
+def _tag(point: str, clamp: str, evaluator: str = "deployed", rng: str = "crand", dump: bool = False,
+         box_scale: float | None = None) -> str:
     return (("" if point == DEFAULT_POINT else f"_{point}") + ("" if clamp == "disc" else f"_{clamp}")
             + ("" if evaluator == "deployed" else f"_{evaluator}") + ("" if rng == "crand" else f"_{rng}rng")
-            + ("_dump" if dump else ""))
+            + ("_dump" if dump else "") + ("" if box_scale is None else f"_box{box_scale:g}"))
+
+
+def shift_box(text: bytes, w: int, scale: float) -> bytes:
+    """Consistency rule v2 (2026-12-06, go-rule-v2-real-link section 2.2): the o2_config'd config.hpp with W's a_x/a_y
+    box multiplied by `scale` (the edge test re-evaluates a plan with the box at 1.001 x or 0.999 x). Isolated copy only."""
+    nl = b"\r\n" if b"\r\n" in text else b"\n"
+    box = O2_SETS[w][4]
+    for head in (b"    #if PX4CL_W == %d" % w, b"    #elif PX4CL_W == %d" % w):
+        old = head + nl + f"    #define PX4CL_AXY_BOX {box}".encode()
+        if text.count(old) == 1:
+            return text.replace(old, head + nl + f"    #define PX4CL_AXY_BOX {box * scale:.9g}".encode())
+    raise ValueError(f"config.hpp: the PX4CL_AXY_BOX line of W{w} was not found exactly once")
 
 
 def binary(w: int, half: bool = False, point: str = DEFAULT_POINT, clamp: str = "disc",
-           evaluator: str = "deployed", rng: str = "crand", dump: bool = False) -> Path:
-    return BUILD / f"validate_{'half' if half else 'float'}_px4cl_W{w}_maxiter40_n_S10{_tag(point, clamp, evaluator, rng, dump)}"
+           evaluator: str = "deployed", rng: str = "crand", dump: bool = False, box_scale: float | None = None) -> Path:
+    return BUILD / (f"validate_{'half' if half else 'float'}_px4cl_W{w}_maxiter40_n_S10"
+                    f"{_tag(point, clamp, evaluator, rng, dump, box_scale)}")
 
 
 def model_header(point: str, clamp: str) -> bytes:
@@ -250,13 +264,16 @@ def patch_header(text: str, d: dict) -> str:
 
 
 def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: str = DEFAULT_POINT,
-          clamp: str = "disc", evaluator: str = "deployed", rng: str = "crand", dump: bool = False) -> Path:
+          clamp: str = "disc", evaluator: str = "deployed", rng: str = "crand", dump: bool = False,
+          box_scale: float | None = None) -> Path:
     if clamp not in CLAMPS or evaluator not in EVALUATORS or rng not in RNGS:
         raise ValueError(f"clamp {clamp!r} / evaluator {evaluator!r} / rng {rng!r}")
+    if box_scale is not None and (w not in O2_SETS or evaluator != "deployed" or rng != "crand" or dump):
+        raise ValueError("box_scale: deployed evaluator, crand, no dump, W in O2_SETS only")
     if (rng == "hw" or dump) and evaluator != "deployed":
         raise ValueError("rng hw / dump are built with the deployed evaluator only")
     BUILD.mkdir(parents=True, exist_ok=True)
-    tag = _tag(point, clamp, evaluator, rng, dump)
+    tag = _tag(point, clamp, evaluator, rng, dump, box_scale)
     if evaluator == "engine":
         _, inc = engine_headers(BUILD / f"engine_px4cl{'_half' if half else ''}_W{w}_n_S{n_s}_maxiter{maxiter}{tag}",
                                 point, clamp, n_s, maxiter, w)
@@ -268,6 +285,8 @@ def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: s
         _set_sizes(inc / "config.hpp", n_s, maxiter)
         if w in O2_SETS:
             (inc / "config.hpp").write_bytes(o2_config((inc / "config.hpp").read_bytes()))
+        if box_scale is not None:
+            (inc / "config.hpp").write_bytes(shift_box((inc / "config.hpp").read_bytes(), w, box_scale))
         if rng == "hw":
             hp = inc / "hls_pseudorand.hpp"
             text = hp.read_bytes().decode().replace("\r\n", "\n")
@@ -282,7 +301,7 @@ def build(w: int, n_s: int = 10, maxiter: int = 40, half: bool = False, point: s
         flags = ["-DHW_ARITH_CSIM", "-DUSE_FAST_SIN_COS", "-DHW_MODEL_HALF_CSIM"]
         fpo = XILINX / "lnx64/tools/fpo_v7_1"
         libs = [f"-L{fpo}", "-lIp_floating_point_v7_1_bitacc_cmodel", "-Wl,--disable-new-dtags", f"-Wl,-rpath,{fpo}"]
-    out = binary(w, half, point, clamp, evaluator, rng, dump)
+    out = binary(w, half, point, clamp, evaluator, rng, dump, box_scale)
     sources = [SRC / "src" / f for f in ("main_hls_validate.cpp", "hls_pso.cpp", "aux_functions.cpp",
                                           "hls_nonlinear_solver.cpp")]
     base = ["g++", "-std=c++11", "-O0", "-w", "-D__VITIS__", "-DPSO_CONFIG", "-DPX4CL_CONFIG", f"-DPX4CL_W={w}",
@@ -328,6 +347,8 @@ def main(argv=None) -> int:
     ap.add_argument("--evaluator", default="deployed", choices=EVALUATORS)
     ap.add_argument("--rng", default="crand", choices=RNGS, help="G2: hw = the PL generator (SYNTH_RAND, GRNG_SKIP)")
     ap.add_argument("--dump", action="store_true", help="G3b: per-iteration global best on stderr (patched copy)")
+    ap.add_argument("--box-scale", type=float, default=None,
+                    help="rule v2: the a_x/a_y box x this factor (1.001 / 0.999; W in O2_SETS, deployed evaluator)")
     ap.add_argument("--engine-headers", metavar="OUT", default=None,
                     help="only write the board engine's header sets (cfg/, eval/) under OUT (clamp axis, 10 x 40)")
     a = ap.parse_args(argv)
@@ -337,7 +358,8 @@ def main(argv=None) -> int:
             print(d)
         return 0
     for w in a.w:
-        print(build(w, half=a.half, point=a.point, clamp=a.clamp, evaluator=a.evaluator, rng=a.rng, dump=a.dump))
+        print(build(w, half=a.half, point=a.point, clamp=a.clamp, evaluator=a.evaluator, rng=a.rng, dump=a.dump,
+                    box_scale=a.box_scale))
     return 0
 
 
