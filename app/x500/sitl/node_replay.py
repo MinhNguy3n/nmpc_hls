@@ -182,7 +182,8 @@ class Driver:
         self.subs["VehicleStatus"](M.VehicleStatus(nav_state=I.NAV_STATE_OFFBOARD, arming_state=I.ARMING_STATE_ARMED,
                                                    failsafe=False, pre_flight_checks_pass=True))
         n.landed = False
-        n.phase, n.active_t0, n.phase_t0 = "active", self.t_active, self.t_active
+        n.set_phase("active")                         # (as the node enters it: phase_t0, the event, --gc-pause-active)
+        n.active_t0 = self.t_active
 
     def idle(self, limit: float = 2.0):
         t = time.monotonic()
@@ -268,6 +269,7 @@ def main(argv=None) -> int:
                     help="write the per-tick ready times (d_node + RTT, s) as a ChargedDelay samples CSV")
     ap.add_argument("--node-args", default="", help="extra arena_node arguments (one string), e.g. '--switch-interval 0.0005'")
     ap.add_argument("--profile", action="store_true")
+    ap.add_argument("--gc-log", action="store_true", help="log Python's garbage collections (gc.callbacks, monotonic)")
     ap.add_argument("--verbose", action="store_true", help="print the node's events (normal run level)")
     a = ap.parse_args(argv)
     ag = agent_running()
@@ -310,7 +312,21 @@ def main(argv=None) -> int:
                 p.enable()
         threading.setprofile(hook)
         main_p.enable()
+    gcl = []
+    if a.gc_log:
+        import gc
+        gc_t0 = {}
+
+        def gc_cb(phase, info):
+            if phase == "start":
+                gc_t0["t"] = time.monotonic()
+            else:
+                gcl.append([gc_t0.get("t", float("nan")), time.monotonic(), info["generation"], info["collected"]])
+        gc.callbacks.append(gc_cb)
     rc = AN.main(nargs)
+    if a.gc_log:
+        gc.callbacks.remove(gc_cb)
+        np.savez_compressed(out / "gc_log.npz", a=np.array(gcl, float).reshape(-1, 4))
     if a.profile:
         main_p.disable()
         threading.setprofile(None)

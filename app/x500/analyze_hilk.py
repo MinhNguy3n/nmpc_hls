@@ -51,26 +51,106 @@ HEADER = ["# Run with HILK=1 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 REMOTE
           "# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST"]
 
 
+CHARGE_SOLVE_S = 0.037          # go-fixed-charge-hilk 2: the fixed solve part (+ T_HOST_PX4 4 ms = 41 ms per tick)
+LATE_MAX_FRAC = 0.01
+
+
 def spec() -> None:
-    c3n = "px4cl {ref} {s} 0.0 8 1 n2b"
+    c3n = "px4cl {ref} {s} 0.0 8 1 n2b c3n_f"
+    fixed = ["# Charge (go-fixed-charge-hilk section 2): fixed, 37 ms solve part + T_HOST_PX4 4 ms = 41 ms on every tick",
+             "# (args/c3n_f.args: --charge-fixed 0.037 --gc-pause-active; the GC pause changes timing only)."]
     (SPECS / "hilk_plumb.txt").write_text("\n".join(
         ["# HIL-K plumbing run (go-k2-hilk-delay-stress section 5): C3N R1 seed 6; must be complete, 0 missed ticks,",
-         "# node CPU time logged, N2b on every tick (analyze_hilk.py plumb).",
+         "# node CPU time logged, N2b on every tick (analyze_hilk.py plumb); plus (go-fixed-charge-hilk 3.3) from the",
+         "# run's wall-time stages: ready p99 <= 37 ms, and at RTF 1 a late fraction (ready > 37 ms) <= 1 %, no 3",
+         "# consecutive. If it fails: stop; the charge is not adjusted after seeing data.",
          "# Configuration (go-node-speed-hilk section 1): HILK_CHECK=15 GT_OFF=1 (the decode check at the session's",
          "# start, the board's ground-truth subscription off), the PC recorder on (always with HILK=1), no clock relay;",
          "# on the board the receive buffers >= 26214400 (hilk_start.sh refuses otherwise) and the runner's best-effort",
-         "# clock. NODE_ARGS: the sped-up node's options as fixed before the run (--charge-times if ready p99 > 30.4 ms,",
-         "# --switch-interval if chosen). The earlier attempts are kept in hilk_attempt1/ and hilk_attempt2/.",
+         "# clock. The earlier attempts are kept in hilk_attempt1/ and hilk_attempt2/.", *fixed,
          *HEADER,
          "hilk c3n_R1_seed6 " + c3n.format(ref="R1", s=6)]) + "\n")
     lines = ["# HIL-K block: C3N on R1 seeds 7-15 and R2 seeds 6-15 (R1 seed 6 is the plumbing run).",
-             "# With the plumbing run's configuration: GT_OFF=1 and its NODE_ARGS (no decode check), buffers as set.", *HEADER]
+             "# With the plumbing run's configuration: GT_OFF=1 (no decode check), buffers as set.", *fixed, *HEADER]
     for s in SEEDS:
         for ref in REF.NAMES:
             if (ref, s) != ("R1", 6):
                 lines.append(f"hilk c3n_{ref}_seed{s} " + c3n.format(ref=ref, s=s))
     (SPECS / "hilk.txt").write_text("\n".join(lines) + "\n")
-    print(SPECS / "hilk_plumb.txt", SPECS / "hilk.txt")
+    lines = ["# SIL C3N-F (go-fixed-charge-hilk 3.2): C3N (W8, --ref-start, --state-est n2b), node on the PC with the float",
+             "# solver, the fixed 41 ms charge, stress off; R1, R2 x seeds 6-15, interleaved by seed. The comparator of",
+             "# HIL-K at the same charge. Stop checks: 20 runs present and complete, 0 missed, N2b on every tick.", *fixed,
+             "# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 (no REMOTE: the node's own float solver).",
+             "# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA"]
+    for s in SEEDS:
+        for ref in (REF.NAMES if s % 2 == 0 else REF.NAMES[::-1]):
+            lines.append(f"c3nf c3n_{ref}_seed{s} " + c3n.format(ref=ref, s=s))
+    (SPECS / "c3nf.txt").write_text("\n".join(lines) + "\n")
+    print(SPECS / "hilk_plumb.txt", SPECS / "hilk.txt", SPECS / "c3nf.txt")
+
+
+def late_rtf1(runs) -> dict | None:
+    """go-fixed-charge-hilk 3.3: at RTF 1 equivalent, from the wall-time stages: the share of ticks whose ready
+    (setpoint ready - tick start) exceeds the 37 ms solve charge, and the longest run of consecutive late ticks."""
+    out, n, late, longest = [], 0, 0, 0
+    for p in runs or []:
+        f = p / "stages.npz"
+        if not f.exists():
+            continue
+        st = np.load(f)["a"]
+        if not len(st):
+            continue
+        st = st[np.argsort(st[:, 0])]
+        rdy = st[:, 7] - st[:, 1]
+        lt = rdy > CHARGE_SOLVE_S
+        run = best = 0
+        prev_k = None
+        for k, x in zip(st[:, 0], lt):
+            if not x:
+                run = 0
+            elif run > 0 and prev_k is not None and k == prev_k + 1:
+                run += 1
+            else:
+                run = 1
+            best = max(best, run)
+            prev_k = k
+        n, late, longest = n + len(st), late + int(lt.sum()), max(longest, best)
+    if not n:
+        return None
+    return {"ticks": n, "late": late, "late_frac": late / n, "longest_consecutive_late": longest,
+            "charge_solve_ms": 1e3 * CHARGE_SOLVE_S, "pass": late / n <= LATE_MAX_FRAC and longest < 3}
+
+
+def c3nf() -> dict:
+    """SIL C3N-F: stop checks and the descriptive comparison with N1 C3N (41 vs 30.4 ms charge)."""
+    PC.use_point(AH0.POINT)
+    A5.validated_params = AH0.h0_params
+    cf = {(r, s): A5.A3.latest(f"c3nf_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
+    n1 = {(r, s): A5.A3.latest(f"n1_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
+    present = [k for k, v in cf.items() if v]
+    infos = {k: info(cf[k]) for k in present}
+    out = {"label": "SIL C3N-F: C3N, node on the PC (float solver), fixed 41 ms charge; n = 10 per reference",
+           "runs_present": len(present), "runs_expected": 20,
+           "complete": all(v["result"]["outcome"] == "complete" for v in infos.values()),
+           "missed": {f"{k[0]}_seed{k[1]}": v["nmpc"]["missed_deadlines"] for k, v in infos.items()
+                      if v["nmpc"]["missed_deadlines"]},
+           "n2b_not_every_tick": [f"{k[0]}_seed{k[1]}" for k, v in infos.items()
+                                  if (v.get("state_est_ticks") or {}).get("fallback", 1) != 0],
+           "charge_fixed": sorted({v.get("charge_fixed") for v in infos.values()}, key=str)}
+    out["stops_ok"] = (len(present) == 20 and out["complete"] and not out["missed"] and not out["n2b_not_every_tick"])
+    R = {("cf", *k): AC.safe_analyze(cf[k]) for k in present}
+    R.update({("n1", *k): AC.safe_analyze(v) for k, v in n1.items() if v})
+    if out["stops_ok"]:
+        d = {r: [R[("cf", r, s)]["rmse_3d_m"] - R[("n1", r, s)]["rmse_3d_m"] for s in SEEDS] for r in REF.NAMES}
+        out["C3NF_minus_N1_C3N"] = {"median_diff_m": {r: float(np.median(x)) for r, x in d.items()}, "diffs_m": d,
+                                    "positive_pairs": {r: int(np.sum(np.array(x) > 0)) for r, x in d.items()}}
+    out["per_arm"] = {f"{arm}_{r}": {"rmse_3d_median_m": float(np.median([R[(arm, r, s)]["rmse_3d_m"] for s in SEEDS
+                                                                       if (arm, r, s) in R])),
+                                     "min_tilt_margin_deg": float(min(10 - R[(arm, r, s)]["max_tilt_deg"] for s in SEEDS
+                                                                     if (arm, r, s) in R))}
+                      for arm in ("cf", "n1") for r in REF.NAMES if any((arm, r, s) in R for s in SEEDS)}
+    (LOGS / "c3nf_eval.json").write_text(json.dumps(out, indent=1, default=float))
+    return out
 
 
 def info(p: Path) -> dict:
@@ -165,8 +245,15 @@ def plumb() -> dict:
         if (p / "arena.log").exists() else None
     if r["board_load"]:
         r["board_load"] = {k: v for k, v in r["board_load"].items() if k != "samples"}
-    r["pass"] = bool(r["outcome"] == "complete" and r["missed_ticks"] == 0 and r["model"] == MODEL
-                     and t.get("fallback") == 0 and t.get("n2b", 0) > 0 and (r["tick_cpu"] or {}).get("n", 0) > 0)
+    r["charge_fixed"] = a.get("charge_fixed")
+    r["late_rtf1"] = late_rtf1([p])
+    bs = r["board_stages_wall"] or {}
+    r["ready_p99_ms"] = (bs.get("ready") or {}).get("p99_ms")
+    r["pass_base"] = bool(r["outcome"] == "complete" and r["missed_ticks"] == 0 and r["model"] == MODEL
+                          and t.get("fallback") == 0 and t.get("n2b", 0) > 0 and (r["tick_cpu"] or {}).get("n", 0) > 0)
+    r["pass_timing"] = bool(r["ready_p99_ms"] is not None and r["ready_p99_ms"] <= 1e3 * CHARGE_SOLVE_S
+                            and (r["late_rtf1"] or {}).get("pass"))
+    r["pass"] = bool(r["pass_base"] and r["pass_timing"] and r["charge_fixed"] == CHARGE_SOLVE_S)
     return r
 
 
@@ -175,20 +262,34 @@ def evaluate() -> dict:
     A5.validated_params = AH0.h0_params
     hk = {(r, s): A5.A3.latest(f"hilk_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
     hw = {(r, s): A5.A3.latest(f"hilw8_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
+    cf = {(r, s): A5.A3.latest(f"c3nf_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
     R = {("hilk", *k): AC.safe_analyze(v) for k, v in hk.items() if v and (v / "arena.json").exists()}
     R.update({("hilw8", *k): AC.safe_analyze(v) for k, v in hw.items() if v})
+    R.update({("c3nf", *k): AC.safe_analyze(v) for k, v in cf.items() if v})
     present = [k for k, v in hk.items() if v and (v / "arena.json").exists()]
     per = [HW.hil_ok(hk[k]) for k in present]
     out = {"label": "HIL in Gazebo SITL, node and solver on the KV260 (HIL-K), C3N W8; n = 10 per reference",
            "runs_present": len(present), "runs_expected": 20, "per_run_failing": [x for x in per if not x["ok"]],
            "missed_deadlines": {f"{k[0]}_seed{k[1]}": info(hk[k])["nmpc"]["missed_deadlines"] for k in present
                                 if info(hk[k])["nmpc"]["missed_deadlines"]}}
-    if len(present) == 20:
-        d = {r: [R[("hilk", r, s)]["rmse_3d_m"] - R[("hilw8", r, s)]["rmse_3d_m"] for s in SEEDS] for r in REF.NAMES}
-        meds = {r: float(np.median(x)) for r, x in d.items()}
-        out["outcome_HILK_vs_HIL"] = {
+    def paired(b):
+        d = {r: [R[("hilk", r, s)]["rmse_3d_m"] - R[(b, r, s)]["rmse_3d_m"] for s in SEEDS] for r in REF.NAMES}
+        return d, {r: float(np.median(x)) for r, x in d.items()}
+    if len(present) == 20 and all(("c3nf", r, s) in R for r in REF.NAMES for s in SEEDS):
+        d, meds = paired("c3nf")                         # primary (go-fixed-charge-hilk 3.3): the same charge
+        out["outcome_HILK_vs_SIL_C3NF"] = {
             "category": "matches" if all(abs(m) <= DELTA_M for m in meds.values()) else "differs",
             "median_diff_m": meds, "diffs_m": d, "positive_pairs": {r: int(np.sum(np.array(x) > 0)) for r, x in d.items()}}
+    if len(present) == 20:
+        d, meds = paired("hilw8")                        # descriptive: HIL C3N at 30.4 ms
+        out["HILK_vs_HIL_C3N_different_charge"] = {"median_diff_m": meds, "diffs_m": d,
+                                                   "label": "different charge (41 vs 30.4 ms)"}
+    out["late_rtf1"] = late_rtf1([hk[k] for k in present])
+    out["min_tilt_margin_deg"] = {r: float(min(10 - R[("hilk", r, s)]["max_tilt_deg"] for s in SEEDS
+                                               if ("hilk", r, s) in R)) for r in REF.NAMES
+                                  if any(("hilk", r, s) in R for s in SEEDS)}
+    gov = LOGS / "board_replay" / "hilk_check3.txt"
+    out["governor_readout"] = gov.read_text() if gov.exists() else None
     tx = [np.load(hk[k] / "tickx.npz")["a"] for k in present]
     tx = np.vstack(tx) if tx else np.zeros((0, 14))
     solved = tx[np.isfinite(tx[:, 12])] if len(tx) else tx

@@ -9,6 +9,15 @@
 echo "== system"; uname -a; nproc; free -m | head -2; python3 --version
 echo "== receive buffers (HIL-K needs >= 26214400; hilk_start.sh refuses below)"
 for k in net.core.rmem_max net.core.rmem_default; do v=$(sysctl -n $k); [ "$v" -ge 26214400 ] && echo "OK   $k $v" || echo "FAIL $k $v"; done
+echo "== CPU frequency and idle states (read-only; go-fixed-charge-hilk 1, option (b))"
+for c in /sys/devices/system/cpu/cpu[0-9]*; do
+  f=$c/cpufreq
+  echo "$(basename $c): governor $(cat $f/scaling_governor 2>/dev/null || echo n/a) cur $(cat $f/scaling_cur_freq 2>/dev/null || echo n/a) kHz min $(cat $f/scaling_min_freq 2>/dev/null || echo n/a) max $(cat $f/scaling_max_freq 2>/dev/null || echo n/a) available: $(cat $f/scaling_available_frequencies 2>/dev/null || echo n/a)"
+  for st in $c/cpuidle/state*; do
+    [ -d "$st" ] && echo "  idle $(basename $st): $(cat $st/name) latency $(cat $st/latency) us residency $(cat $st/residency) us disabled $(cat $st/disable) usage $(cat $st/usage)"
+  done
+done
+echo "cpuidle driver: $(cat /sys/devices/system/cpu/cpuidle/current_driver 2>/dev/null || echo n/a), governor: $(cat /sys/devices/system/cpu/cpuidle/current_governor_ro 2>/dev/null || cat /sys/devices/system/cpu/cpuidle/current_governor 2>/dev/null || echo n/a)"
 echo "== rmw_dds_common Gid (Humble/Jazzy discovery metadata; Jazzy has char[16])"
 grep -v '^#' /opt/ros/humble/share/rmw_dds_common/msg/Gid.msg 2>/dev/null || echo "no Gid.msg found"
 echo "== px4_msgs source"; (cd ~/px4_ws/src/px4_msgs 2>/dev/null && git log -1 --format='%H %d %s') || echo "no git repo at ~/px4_ws/src/px4_msgs"

@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "kria-pynq" / "board_px4cl"))
 import hilk_runner as HR  # noqa: E402
@@ -17,7 +19,11 @@ def test_runner_drops_the_pc_out_argument():
 def test_hilk_and_stress_specs():
     lines = lambda f: [l.split() for l in (HERE / "sitl/specs" / f).read_text().splitlines() if l and not l.startswith("#")]  # noqa: E731,E741
     runs = lines("hilk_plumb.txt") + lines("hilk.txt")
-    assert len(runs) == 20 and len({r[1] for r in runs}) == 20 and all(r[2:] == ["px4cl", r[3], r[4], "0.0", "8", "1", "n2b"] for r in runs)
+    assert len(runs) == 20 and len({r[1] for r in runs}) == 20 and all(
+        r[2:] == ["px4cl", r[3], r[4], "0.0", "8", "1", "n2b", "c3n_f"] for r in runs)
+    cf = lines("c3nf.txt")
+    assert len(cf) == 20 and len({r[1] for r in cf}) == 20 and all(r[0] == "c3nf" and r[9] == "c3n_f" for r in cf)
+    assert (HERE / "sitl/specs/args/c3n_f.args").read_text().split() == ["--charge-fixed", "0.037", "--gc-pause-active"]
     ds = lines("dstress.txt")
     assert len(ds) == 40 and sum(r[2] == "b1" for r in ds) == 20 and all(r[9] in ("c3n_s", "b1_s") for r in ds)
     assert all((HERE / "sitl/specs/args" / f"{r[9]}.args").exists() for r in ds)
@@ -66,3 +72,24 @@ def test_topic_loss_counts_the_mocap_frames_the_board_missed(tmp_path):
     assert r["mocap"]["pc"] == 200 and r["mocap"]["board"] == 191 and r["mocap"]["lost"] == 9
     assert abs(r["mocap"]["board_largest_gap_ms"] - 100.0) < 1e-6 and abs(r["mocap"]["pc_largest_gap_ms"] - 10.0) < 1e-6
     assert r["clock"]["board_sim_jumps_over_50ms"] == 0
+
+
+def test_late_rtf1_fraction_and_consecutive(tmp_path):
+    import analyze_hilk as AHK
+    # stages rows: k m_tick0 n2b m_tick1 m_job0 m_sent m_reply m_ready ...; ready = m_ready - m_tick0
+    ready = np.full(200, 0.030)
+    ready[[10, 11, 50]] = 0.040                         # 3 late, the longest run 2
+    st = np.zeros((200, 12))
+    st[:, 0] = np.arange(1, 201)
+    st[:, 1] = np.arange(200) * 0.05
+    st[:, 7] = st[:, 1] + ready
+    np.savez(tmp_path / "stages.npz", a=st)
+    r = AHK.late_rtf1([tmp_path])
+    assert r["late"] == 3 and r["longest_consecutive_late"] == 2 and abs(r["late_frac"] - 0.015) < 1e-12
+    assert r["pass"] is False                           # 1.5 % > 1 %
+    ready[[11, 50]] = 0.030
+    ready[[100, 101, 102]] = 0.038
+    st[:, 7] = st[:, 1] + ready
+    np.savez(tmp_path / "stages.npz", a=st)
+    r = AHK.late_rtf1([tmp_path])
+    assert r["late"] == 4 and r["longest_consecutive_late"] == 3 and r["pass"] is False   # 3 consecutive

@@ -45,6 +45,7 @@ engineering (no tracking claim).
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 from pathlib import Path
@@ -323,6 +324,8 @@ def run(a) -> int:
             if nmpc:
                 tf = a.stress_solve or a.charge_times          # (--charge-times: go-node-speed-hilk 3.6)
                 self.delay = CD.ChargedDelay(a.seed, a.charge_mode, times=CD.load_times(LS.HERE / tf) if tf else None)
+                if a.charge_fixed is not None:                 # (go-fixed-charge-hilk 2: the same charge every tick)
+                    self.delay = CD.ChargedDelay(a.seed, "fixed_max", times=np.array([a.charge_fixed]))
                 self.jobs = queue.Queue()
                 if self.hil:
                     host, port = a.remote.rsplit(":", 1)
@@ -478,6 +481,21 @@ def run(a) -> int:
         def set_phase(self, ph):
             self.phase, self.phase_t0 = ph, self.now()
             self.event(f"phase {ph}")
+            if a.gc_pause_active:
+                # (2026-12-06, go-fixed-charge-hilk 3.1) the cyclic garbage collector's passes over the growing log
+                # rows stalled single ticks by up to 37 ms on the A53; it is paused for the active phase (the objects
+                # frozen before and after, below). Values are unchanged: reference counting still frees everything
+                # that is not a cycle, and a collection never changes what the node computes.
+                # No full collection at either change (HIL-K plumbing 3, 2026-12-06: on the A53 gc.collect() held the
+                # GIL ~118 ms entering active and ~200 ms leaving it, the latter tripping the stale-mocap check): the
+                # objects that exist are frozen into the permanent generation instead, so no later pass scans them
+                # (their cycles, if any, stay allocated until the process ends).
+                if ph == "active":
+                    gc.freeze()
+                    gc.disable()
+                elif not gc.isenabled():
+                    gc.freeze()
+                    gc.enable()
 
         def cmd(self, c, p1=0.0, p2=0.0):
             ts = self.state.t_us if self.state is not None else 0
@@ -886,6 +904,7 @@ def run(a) -> int:
                 "weights": a.weights if cl else None,
                 "nu": PLM.NU if cl else 4, "charge_mode": a.charge_mode if nmpc else None,
                 "charge_times": a.charge_times, "switch_interval": a.switch_interval,
+                "charge_fixed": a.charge_fixed, "gc_pause_active": bool(a.gc_pause_active),
                 "lead": a.lead, "stall": [a.stall_at, a.stall_s], "ref_start": bool(a.ref_start),
                 "state_est": a.state_est if cl else None, "state_est_L_px4_s": SE.L_PX4 if cl and a.state_est == "n2b" else None,
                 "state_est_ticks": {"n2b": node.n2b_used, "fallback": node.n2b_fallback} if cl and a.state_est == "n2b" else None, "start": [*p_start, yaw_start], "active_s": active_s,
@@ -1016,6 +1035,11 @@ def main(argv=None) -> int:
                          "(HIL-K: the board's measured d_node + RTT); the charge stays sample + T_HOST_PX4")
     ap.add_argument("--switch-interval", type=float, default=0.0,
                     help="s: sys.setswitchinterval for the node process (0 = Python's default, 5 ms)")
+    ap.add_argument("--gc-pause-active", action="store_true",
+                    help="pause Python's cyclic garbage collector during the active phase (collect before and after)")
+    ap.add_argument("--charge-fixed", type=float, default=None,
+                    help="s: a constant solve-part charge on every tick (charge = this + T_HOST_PX4); HIL-K and "
+                         "SIL C3N-F use 0.037 (go-fixed-charge-hilk section 2)")
     ap.add_argument("--no-tick-logs", action="store_true",
                     help="(profiling) skip the per-tick solves/ticks/tickx rows; the stream and stages logs stay")
     a = ap.parse_args(argv)
@@ -1025,6 +1049,8 @@ def main(argv=None) -> int:
         ap.error("--remote-model needs --remote")
     if a.ref_start and a.mode != "px4cl":
         ap.error("--ref-start needs --mode px4cl")
+    if a.charge_fixed is not None and (a.charge_times or a.stress_solve):
+        ap.error("--charge-fixed excludes --charge-times and --stress-solve")
     if a.state_est != "node" and a.mode != "px4cl":
         ap.error("--state-est needs --mode px4cl")
     Path(a.out).mkdir(parents=True, exist_ok=True)

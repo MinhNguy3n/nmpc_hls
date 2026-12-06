@@ -273,6 +273,17 @@
 
 ---
 
+**The vehicle's charge policy (fixed 2026-12-06, go-fixed-charge-hilk section 2):**
+- **A fixed charge, not a drawn one.** In SIL a drawn delay is the delay, so a draw is right there. On hardware the
+  solve takes as long as it takes: a charge drawn from the same distribution as the real ready time is often shorter
+  than it, and those plans arrive after t_apply (at RTF 1; HIL at RTF 0.5 hides this).
+- **The value:** the measured chain's p99 plus a margin for what a bench doesn't see. For HIL-K: the board replay's
+  ready p99 34.7 ms + about 1.5 ms of DDS and executor work, rounded up to a 37 ms solve part; + T_HOST_PX4 (4 ms)
+  = **41 ms** on every tick (`arena_node --charge-fixed 0.037`). On the vehicle it is re-derived from the real
+  link's chain (step 10).
+- **The late fraction** (plans ready after their t_apply) is monitored in the flight logs (the node's stages log).
+- **d_down stays with N2b's timestamps,** not with the charge.
+
 ## 7. The order, from now to a first NMPC flight
 
 **Nothing in this list is approved.** Each step needs a go. Kinds: **D** desk; **PC** offline or SITL on the PC; **B** board bench; **L** lab (the user present, flying or props-off).

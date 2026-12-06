@@ -74,3 +74,40 @@ def test_the_staged_file_set_runs_the_replay(tmp_path):
                        env={k: v for k, v in __import__("os").environ.items() if k != "PYTHONPATH"})
     assert r.returncode == 0, r.stderr[-2000:]
     assert NR.compare_identity(REF, tmp_path / "rep/identity.npz")["pass"]
+
+
+def test_fixed_charge_is_the_same_on_every_tick(tmp_path):
+    """go-fixed-charge-hilk 2: --charge-fixed 0.037 -> t_apply = t_tick + 0.037 + T_HOST_PX4 (0.004) on every tick;
+    and the default charge (board_distribution) is not constant."""
+    for extra, name in (("--charge-fixed 0.037", "fixed"), ("", "default")):
+        r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/node_replay.py"), str(SLICE), str(tmp_path / name),
+                            "--clock", "lockstep", f"--node-args={extra}"], capture_output=True, text=True, timeout=300)
+        assert r.returncode == 0, r.stderr[-2000:]
+        tk = np.load(tmp_path / name / "ticks.npz")["a"]
+        d = tk[:, 5] - tk[:, 1]
+        assert len(d) == 60
+        if name == "fixed":
+            assert np.all(np.abs(d - 0.041) < 1e-9) and np.all(tk[:, 3] == 0.037), d[:3]
+        else:
+            assert d.max() - d.min() > 1e-4
+
+
+def test_gc_pause_runs_no_full_collection(tmp_path):
+    """HIL-K plumbing 3 (2026-12-06): the full collections at the active phase's start and end held the GIL ~118 and
+    ~200 ms on the A53 (the second tripped the stale-mocap check). With --gc-pause-active a whole recorded run
+    (800 ticks, the node leaving active by itself) must log no generation-2 collection."""
+    inp = HERE / "params/replay/hilw8_R1_seed6.npz"
+    r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/node_replay.py"), str(inp), str(tmp_path / "rep"),
+                        "--clock", "lockstep", "--gc-log", "--node-args=--gc-pause-active"], capture_output=True,
+                       text=True, timeout=600)
+    assert r.returncode == 0, r.stderr[-2000:]
+    g = np.load(tmp_path / "rep/gc_log.npz")["a"]
+    assert len(g) > 0 and not np.any(g[:, 2] == 2), g[g[:, 2] == 2]
+
+
+def test_gc_pause_keeps_identity_on_the_slice(tmp_path):
+    r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/node_replay.py"), str(SLICE), str(tmp_path / "rep"),
+                        "--clock", "lockstep", "--node-args=--gc-pause-active"], capture_output=True, text=True,
+                       timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    assert NR.compare_identity(REF, tmp_path / "rep/identity.npz")["pass"]
