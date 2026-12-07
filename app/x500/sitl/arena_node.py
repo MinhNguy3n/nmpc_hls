@@ -222,6 +222,47 @@ def rss_kb() -> int | None:
         return None
 
 
+def idle_delta(idle0) -> dict | None:
+    """The cpuidle entries since idle0 = (monotonic, cpuidle_usage()): per CPU and state, the totals, each state's
+    share, and the entries per second per state over the whole machine."""
+    t0, u0 = idle0
+    u1 = cpuidle_usage()
+    if not u0 or not u1:
+        return None
+    d = {c: {st: u1[c][st] - u0[c].get(st, 0) for st in u1[c]} for c in u1 if c in u0}
+    tot = {}
+    for c in d:
+        for st, v in d[c].items():
+            tot[st] = tot.get(st, 0) + v
+    n, dt = sum(tot.values()) or 1, max(time.monotonic() - t0, 1e-9)
+    return {"per_cpu": d, "total": tot, "share": {st: v / n for st, v in tot.items()},
+            "per_s": {st: v / dt for st, v in tot.items()}, "seconds": dt}
+
+
+def cpuidle_state() -> dict | None:
+    """The machine's cpuidle states per CPU: {cpu: {state name: disabled (bool)}} from sysfs (None without it)."""
+    out = {}
+    for c in sorted(Path("/sys/devices/system/cpu").glob("cpu[0-9]*")):
+        for st in sorted(c.glob("cpuidle/state*")):
+            try:
+                out.setdefault(c.name, {})[(st / "name").read_text().strip()] = (st / "disable").read_text().strip() == "1"
+            except OSError:
+                pass
+    return out or None
+
+
+def cpuidle_usage() -> dict | None:
+    """The cpuidle entry counters per CPU and state ({cpu: {state name: usage}}; world-readable sysfs)."""
+    out = {}
+    for c in sorted(Path("/sys/devices/system/cpu").glob("cpu[0-9]*")):
+        for st in sorted(c.glob("cpuidle/state*")):
+            try:
+                out.setdefault(c.name, {})[(st / "name").read_text().strip()] = int((st / "usage").read_text())
+            except (OSError, ValueError):
+                pass
+    return out or None
+
+
 PHASES = ("preflight", "takeoff", "hover_start", "active", "hold_end", "land", "done")
 
 
@@ -265,6 +306,9 @@ def run(a) -> int:
         def __init__(self):
             super().__init__("x500_arena", parameter_overrides=[Parameter("use_sim_time", value=True)])
             self.gap_last, self.gap = {}, {"callback": {}, "stream": {}}   # the stall report (see _gap_mark)
+            self.idle0 = (time.monotonic(), cpuidle_usage())   # (2026-12-07) the run's cpuidle entries (diag_config)
+            self.__dict__.setdefault("cb_spans", [])     # (2026-12-07) main-thread callbacks: (start, end, kind);
+            self.__dict__.setdefault("cb_kinds", [])     # rclpy's TimeSource subscribes /clock inside Node.__init__
             self.first_cb_wall = None
             self.rss_points = {}                                 # RSS entering/leaving active (set_phase), end
             q = I.px4_qos()
@@ -394,17 +438,34 @@ def run(a) -> int:
 
         def _cb_mark(self):
             self._gap_mark("callback")
+            return self.gap_last["callback"]
 
+        # (2026-12-07, go-rtt-diagnostic-session 3.1) each callback's wall span and kind, for the main-thread
+        # activity inside each solve window (analyze_hilk) and the callback rate per wall second
         def create_subscription(self, cls, topic, cb, qos, **kw):
+            kinds = self.__dict__.setdefault("cb_kinds", [])     # (may run inside Node.__init__: /clock)
+            kid = len(kinds)
+            kinds.append(f"sub {topic}")
+
             def w(msg):
-                self._cb_mark()
-                return cb(msg)
+                t0 = self._cb_mark()
+                try:
+                    return cb(msg)
+                finally:
+                    self.cb_spans.append((t0, time.monotonic(), kid))
             return super().create_subscription(cls, topic, w, qos, **kw)
 
         def create_timer(self, period, cb, **kw):
+            kinds = self.__dict__.setdefault("cb_kinds", [])
+            kid = len(kinds)
+            kinds.append(f"timer {1e3 * float(period):g} ms ({getattr(cb, '__name__', '?')})")
+
             def w():
-                self._cb_mark()
-                return cb()
+                t0 = self._cb_mark()
+                try:
+                    return cb()
+                finally:
+                    self.cb_spans.append((t0, time.monotonic(), kid))
             return super().create_timer(period, w, **kw)
 
         def now(self) -> float:
@@ -729,8 +790,9 @@ def run(a) -> int:
                 # end, the job's start, request sent, reply read, setpoint ready (the plan stored), all monotonic
                 mk = self.solver.marks if self.hil else (float("nan"),) * 3
                 tm = self.solver.timing[-1] if self.hil else (float("nan"),) * 3
+                sm = getattr(self.solver, "srv_marks", (float("nan"),) * 2) if self.hil else (float("nan"),) * 2
                 self.logs["stages"].append([job["k"], job["m_tick0"], job["m_n2b"], job["m_tick1"], w0, mk[1], mk[2],
-                                            time.monotonic(), *tm, mk[0]])
+                                            time.monotonic(), *tm, mk[0], *sm])
                 if not self.tick_logs:
                     continue
                 # solver inputs and outputs (arithmetic check, horizon model check), predicted positions (plan error)
@@ -959,6 +1021,8 @@ def run(a) -> int:
             node.solver.close()
         for k, v in node.logs.items():
             np.savez_compressed(out / f"{k}.npz", a=np.array(v, float))
+        np.savez_compressed(out / "cbspans.npz", a=np.array(node.cb_spans, float).reshape(-1, 3),
+                            kinds=np.array(node.cb_kinds))
         tl = np.array(node.logs["ticks"], float) if node.logs["ticks"] else np.zeros((0, 17))
         label = run_label(a.gt_topic, a.px4cl_point if cl else None)
         if nmpc and node.hil:
@@ -996,6 +1060,12 @@ def run(a) -> int:
                 "events": node.events, "active_t0": node.active_t0,
                 "net_contacts": {"n_samples": len(node.contacts), "first": node.contacts[0] if node.contacts else None},
                 "gt_off": bool(a.gt_off), "clock_topic": a.clock_topic or "/clock",
+                "diag_config": {"label": "go-rtt-diagnostic-session 3.3: the run's timing configuration",
+                                "switch_interval_s": sys.getswitchinterval(),
+                                "cpuidle_disabled": cpuidle_state(),
+                                "cpuidle_usage_delta": idle_delta(node.idle0),
+                                "server_stamps": bool(node.hil and any(np.isfinite(r[12]) for r in node.logs["stages"]
+                                                                      if len(r) > 12))},
                 "rss": {"label": "node process RSS (kB, /proc/self/statm) entering and leaving active (before the GC "
                                  "change) and at the end; with --gc-pause-active, what one full collection frees "
                                  "after the run", **node.rss_points, "end": rss_end},
@@ -1023,7 +1093,9 @@ def run(a) -> int:
                     "lpos": "t_avail t_px4 t_px4_sample", "timesync": "t_sim t_px4 remote observed_offset "
                     "estimated_offset rtt (s)", "uplink": "t_release(PX4 receive) t_setpoint_stamp",
                     "mocap": "t_recv_sim t_recv_wall_monotonic t_capture",
+                    "cbspans": "wall_start wall_end kind (main-thread callbacks; kinds in cbspans.npz 'kinds')",
                     "stages": "k m_tick0 n2b_s m_tick1 m_job0 m_sent m_reply m_ready rtt_s t_compute_s t_hw_s m_call "
+                              "t_srv_recv t_srv_send (the last two: the server's stamps, NaN without them) "
                               "(monotonic s; HIL: request built from m_call, sent at m_sent (by the tick since "
                               "2026-12-06), reply read at m_reply, by hil_link.RemoteSolver)"}}
         if a.mode == "b1":

@@ -1,0 +1,5 @@
+# HIL-K diagnostic run C (go-rtt-diagnostic-session 3.2): B with cpu-sleep-0 disabled on all four CPUs (the user's
+# sudo lines; the node records the state in arena.json diag_config), after the identity replay in that state.
+# evaluate: analyze_hilk.py plumb --stage hilkC
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST
+hilkC c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fs

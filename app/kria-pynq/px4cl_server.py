@@ -8,7 +8,10 @@ Protocol: exactly the C model's serve mode (main_hls_validate serve), over TCP, 
   request      client -> one line: seed x[12] xref[25*12] u_curr[3] warm[25*3]   (seed > 0 reseeds; 0 = keep)
   reply        server -> "u <75 values>" / "Jrecomputed <J>" / "t_compute_us <board compute time>" / "end"
 The t_compute_us line is the only addition; clients that read up to "end" and pick "u" and "Jrecomputed" (as
-app/x500/planner_cl.Solver does) ignore it.
+app/x500/planner_cl.Solver does) ignore it. Since 2026-12-07 (go-rtt-diagnostic-session 3.1) one more optional line
+before "end": "t_srv <t_srv_recv> <t_srv_send>", the server's time.monotonic() (s; one clock for all processes on the
+board) when the request line was fully read and just before the reply is written; --no-stamps leaves it out. The
+computed values do not depend on it (app/x500/test_hil_link.py compares stamped and unstamped replies).
 
 Backends:
   echo     returns the warm start as the plan and J = 0 (no compute): measures the link and the Python overhead
@@ -141,7 +144,7 @@ def make_backend(a):
     return Overlay(a.overlay_dir, a.hw_timeout)
 
 
-def serve_connection(conn, backend, log, inject=None):
+def serve_connection(conn, backend, log, inject=None, stamps=True):
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     f = conn.makefile("rw", buffering=1, newline="\n")
     c = backend.config
@@ -150,6 +153,7 @@ def serve_connection(conn, backend, log, inject=None):
     f.flush()
     n = 0
     for line in f:
+        t_recv = time.monotonic()                  # the request line fully read (go-rtt-diagnostic-session 3.1)
         parts = line.split()
         if not parts:
             continue
@@ -172,7 +176,10 @@ def serve_connection(conn, backend, log, inject=None):
             dt_us = (time.perf_counter_ns() - t0) / 1e3
         hw_us = 1e6 * getattr(backend, "t_hw_s", float("nan"))
         hw = f"t_hw_us {hw_us:.1f}\n" if hw_us == hw_us else ""
-        f.write("u " + " ".join(f"{v:.9g}" for v in u) + f"\nJrecomputed {J:.6f}\nt_compute_us {dt_us:.1f}\n{hw}end\n")
+        body = "u " + " ".join(f"{v:.9g}" for v in u) + f"\nJrecomputed {J:.6f}\nt_compute_us {dt_us:.1f}\n{hw}"
+        if stamps:
+            body += f"t_srv {t_recv:.6f} {time.monotonic():.6f}\n"
+        f.write(body + "end\n")
         f.flush()
         n += 1
         if log:
@@ -190,6 +197,8 @@ def main(argv=None) -> int:
     ap.add_argument("--once", action="store_true", help="exit after the first connection closes")
     ap.add_argument("--overlay-dir", default=None, help="overlay: the overlay-px4cl folder (programmed by prep_px4cl.sh)")
     ap.add_argument("--hw-timeout", type=float, default=1.0, help="overlay: s; a PL solve longer than this stops the server")
+    ap.add_argument("--no-stamps", action="store_true",
+                    help="leave out the reply's t_srv line (the server-side monotonic receive/send stamps)")
     ap.add_argument("--inject-delay", default=None, metavar="N:S",
                     help="PLUMBING TEST ONLY (echo/cmodel): every Nth reply is delayed by S seconds")
     a = ap.parse_args(argv)
@@ -218,7 +227,7 @@ def main(argv=None) -> int:
             print(f"connection from {peer[0]}:{peer[1]}", flush=True)
             with conn:
                 try:
-                    n = serve_connection(conn, backend, log, inject)
+                    n = serve_connection(conn, backend, log, inject, stamps=not a.no_stamps)
                 except (ConnectionResetError, BrokenPipeError):
                     n = -1
                 except TimeoutError as e:

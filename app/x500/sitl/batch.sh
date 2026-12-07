@@ -43,6 +43,13 @@ grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHT
   fi
   for attempt in 1 2 3; do
     wait_clear
+    # HIL-K (2026-12-07, go-rtt-diagnostic-session 3.4): the board's runner must be visible before Gazebo starts
+    if [ "${HILK:-0}" = 1 ] && ! "$HERE/hilk_visible.sh" 12; then
+      echo "=== $(date +%H:%M:%S) RUNNER NOT VISIBLE: no /hilk/status publisher or /hilk/run_cmd subscriber from the"
+      echo "    board (start hilk_start.sh on the KV260; check the PC's firewall rule for 10.42.0.0/24). Batch stopped"
+      echo "    before $STAGE $TAG; no Gazebo started."
+      exit 4
+    fi
     echo "=== $(date +%H:%M:%S) $STAGE $TAG mode $MODE ref $REF seed $SEED lead $LEAD (attempt $attempt)"
     STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
       | grep -E "done:|exit code|already running|job is running|not found" | cut -c1-240

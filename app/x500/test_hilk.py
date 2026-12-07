@@ -93,3 +93,35 @@ def test_late_rtf1_fraction_and_consecutive(tmp_path):
     np.savez(tmp_path / "stages.npz", a=st)
     r = AHK.late_rtf1([tmp_path])
     assert r["late"] == 4 and r["longest_consecutive_late"] == 3 and r["pass"] is False   # 3 consecutive
+
+
+def test_rtt_split_and_callbacks_in_the_solve_window(tmp_path):
+    """go-rtt-diagnostic-session 3.1: out / server text / back from the server's stamps, and the main-thread
+    callbacks overlapping each solve window (send -> reply parsed), with and without the tick's own callback."""
+    import json as _json
+    import analyze_hilk as AK
+    # k m_tick0 n2b m_tick1 m_job0 m_sent m_reply m_ready rtt compute hw m_call t_srv_recv t_srv_send
+    st = np.array([[1, 10.000, .004, 10.006, 10.007, 10.005, 10.035, 10.036, .030, .021, .019, 10.004, 10.007, 10.030],
+                   [2, 10.050, .004, 10.056, 10.057, 10.055, 10.095, 10.099, .040, .021, .019, 10.054, 10.056, 10.090]])
+    np.savez(tmp_path / "stages.npz", a=st)
+    # callbacks: the tick (kind 0) around each send, a mocap (kind 1) inside window 2, one outside both windows
+    sp = np.array([[10.000, 10.006, 0], [10.040, 10.041, 1], [10.050, 10.056, 0], [10.060, 10.064, 1],
+                   [10.0905, 10.0915, 1]])
+    np.savez(tmp_path / "cbspans.npz", a=sp, kinds=np.array(["timer 50 ms (tick)", "sub /x500/mocap_pose"]))
+    (tmp_path / "arena.json").write_text(_json.dumps({"events": [{"event": "phase active", "wall": 10.0},
+                                                                {"event": "phase hold_end", "wall": 10.1}],
+                                                     "diag_config": {"switch_interval_s": 0.001}}))
+    r = AK.rtt_split(tmp_path)
+    assert r["stamped_ticks"] == 2 and r["late"] == 1                       # tick 2: ready 49 ms > 37
+    assert abs(r["late_ticks"]["out"]["median_ms"] - 1.0) < 1e-6           # 10.056 - 10.055
+    assert abs(r["late_ticks"]["server_text"]["median_ms"] - 13.0) < 1e-6  # 34 - 21
+    assert abs(r["late_ticks"]["back"]["median_ms"] - 5.0) < 1e-6          # 10.095 - 10.090
+    tot = sum(r["all"][k]["median_ms"] for k in ("out", "server_text", "back"))
+    assert abs(tot - r["all"]["rtt_overhead"]["median_ms"]) < 1e-6
+    c = r["callbacks_in_window"]
+    # window 1 [10.005, 10.035]: the tick (overlap 1 ms) and the mocap at 10.040 is outside -> 1 callback, 1 ms
+    # window 2 [10.055, 10.095]: the tick (1 ms), the mocap 10.060-10.064 (4 ms), the mocap at 10.0905 (1 ms)
+    assert c["late_ticks"]["count"]["max"] == 3 and abs(c["late_ticks"]["time"]["max_ms"] - 6.0) < 1e-6
+    assert c["late_ticks"]["count_no_tick"]["max"] == 2 and abs(c["late_ticks"]["time_no_tick"]["max_ms"] - 5.0) < 1e-6
+    assert c["all_ticks"]["count"]["median"] == 2.0                        # median of 1 and 3
+    assert abs(r["callback_rate_active_per_wall_s"]["sub /x500/mocap_pose"] - 30.0) < 1e-6   # 3 in 0.1 s

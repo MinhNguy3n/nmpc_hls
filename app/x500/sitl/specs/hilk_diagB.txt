@@ -1,0 +1,5 @@
+# HIL-K diagnostic run B (go-rtt-diagnostic-session 3.2): A + --switch-interval 0.001 in the board node (timing only;
+# the board's identity replay passes first: replay_board.sh identity "--switch-interval 0.001"). As A otherwise;
+# evaluate: analyze_hilk.py plumb --stage hilkB
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST
+hilkB c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fs

@@ -125,3 +125,99 @@ def test_cmodel_through_the_link_is_bit_identical_to_the_local_solver():
     finally:
         local.close()
         remote.close()
+
+
+def raw_replies(backend, lines, stamps):
+    """Send recorded request lines to a fresh server connection; return each reply's lines (up to "end")."""
+    port = free_port()
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", port))
+    srv.listen(1)
+
+    def loop():
+        conn, _ = srv.accept()
+        with conn:
+            SRV.serve_connection(conn, backend, None, stamps=stamps)
+        srv.close()
+    th = threading.Thread(target=loop, daemon=True)
+    th.start()
+    s = socket.create_connection(("127.0.0.1", port), timeout=30)
+    f = s.makefile("rw", newline="\n")
+    assert f.readline().startswith("config ")
+    out = []
+    for ln in lines:
+        f.write(ln.strip() + "\n")
+        f.flush()
+        rep = []
+        while True:
+            r = f.readline().strip()
+            if r == "end":
+                break
+            rep.append(r)
+        out.append(rep)
+    s.close()
+    th.join(5)
+    return out
+
+
+def _recorded_requests():
+    ref = np.load(HERE / "params/replay/slice_R1_seed6_60_identity_ref.npz")
+    return [str(r) for r in ref["req"]]
+
+
+@pytest.mark.parametrize("which", ["echo", "cmodel"])
+def test_stamped_server_returns_the_same_values_as_the_unstamped_one(which):
+    """go-rtt-diagnostic-session 3.1: the t_srv stamps are the only difference; plan, J and every other field are
+    unchanged on the 60 recorded HIL W8 requests (cmodel: two fresh W8 C-model servers, same request stream)."""
+    lines = _recorded_requests()
+    assert len(lines) == 60
+    if which == "echo":
+        make = SRV.Echo
+    else:
+        b = next((PC.solver_binary(w) for w in (8, 3) if PC.solver_binary(w).exists()), None)   # (same request format)
+        if b is None:
+            pytest.skip("no PX4CL C model built")
+        make = lambda: SRV.CModel(str(b))                                    # noqa: E731
+        lines = lines[:12]                                                   # (each C-model solve takes a while)
+    a, b_ = make(), make()
+    try:
+        st, un = raw_replies(a, lines, True), raw_replies(b_, lines, False)
+    finally:
+        a.close(), b_.close()
+    drop = ("t_compute_us", "t_hw_us", "t_srv")
+    for r_st, r_un in zip(st, un):
+        tsrv = [ln for ln in r_st if ln.startswith("t_srv ")]
+        assert len(tsrv) == 1 and not any(ln.startswith("t_srv") for ln in r_un)
+        t_recv, t_send = (float(v) for v in tsrv[0].split()[1:])
+        assert 0 <= t_send - t_recv < 30
+        assert [ln for ln in r_st if not ln.startswith(drop)] == [ln for ln in r_un if not ln.startswith(drop)]
+
+
+def test_the_client_reads_the_server_stamps_and_works_without_them():
+    for stamps in (True, False):
+        port = free_port()
+        srv = socket.socket()
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", port))
+        srv.listen(1)
+
+        def loop(srv=srv, stamps=stamps):
+            conn, _ = srv.accept()
+            with conn:
+                try:
+                    SRV.serve_connection(conn, SRV.Echo(), None, stamps=stamps)
+                except OSError:
+                    pass
+            srv.close()
+        threading.Thread(target=loop, daemon=True).start()
+        rs = HL.RemoteSolver("127.0.0.1", port, seed=1, timeout_s=1.0)
+        x, xref, uc, warm = record(np.random.default_rng(3))
+        rs.solve(x, xref, uc, warm)
+        _, t0, t_rep = rs.marks
+        r, w = rs.srv_marks
+        if stamps:
+            assert t0 <= r <= w <= t_rep                     # one monotonic clock: send <= read <= write <= reply
+        else:
+            assert np.isnan(r) and np.isnan(w)
+        rs.close()

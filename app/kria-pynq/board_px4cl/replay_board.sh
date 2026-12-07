@@ -18,13 +18,34 @@
 # points and the stall report; prints "STOP" if a full (gen 2) collection starts at or after the node's first
 # callback and before the run's end (the after-run RSS collection excluded), if the markers are missing, or if the
 # max d_node exceeds 12 ms; otherwise "PASS".
+# identity "NODE_ARGS" (go-rtt-diagnostic-session 3.2, before runs B and C): the 60-tick slice in lockstep with the
+# recorded replies (no server needed) under the given node options, against the staged reference
+# (params/replay/slice_R1_seed6_60_identity_ref.npz); prints "IDENTITY PASS" or "IDENTITY FAIL". Run it in the
+# board state of the run that follows (e.g. with cpu-sleep-0 disabled for C). ~1 min.
 # Refuses if a uXRCE-DDS agent runs (the 6C must be off or TELEM2 unplugged) or the server is not answering.
 set -uo pipefail
 MODE=${1:-profile}
 SERVER=${2:-10.42.0.29:5760}
-case "$MODE" in profile|final|session3|session4) ;; *) echo "usage: replay_board.sh [profile|final|session3|session4] [SERVER]"; exit 1 ;; esac
+case "$MODE" in profile|final|session3|session4|identity) ;; *) echo "usage: replay_board.sh [profile|final|session3|session4|identity] [SERVER | NODE_ARGS]"; exit 1 ;; esac
 APP=~/x500_hil/hilk/app/x500
 [ -f "$APP/sitl/node_replay.py" ] || { echo "missing $APP/sitl/node_replay.py: stage first (stage_hilk.sh)"; exit 1; }
+if [ "$MODE" = identity ]; then
+  NA=${2:-}
+  O=~/x500_hil/replay_runs/identity_$(date +%Y%m%d_%H%M%S)
+  mkdir -p "$O"
+  echo "identity replay: node options '$NA' (stub replies, lockstep, 60 ticks)"
+  python3 -u "$APP/sitl/node_replay.py" "$APP/params/replay/slice_R1_seed6_60.npz" "$O/rep" --clock lockstep \
+    --node-args="$NA" > "$O/replay.log" 2>&1 || { tail -5 "$O/replay.log"; echo "IDENTITY FAIL (the replay failed)"; exit 1; }
+  cd "$APP/sitl" && python3 - "$APP/params/replay/slice_R1_seed6_60_identity_ref.npz" "$O/rep/identity.npz" <<'PY'
+import sys
+import node_replay as NR
+r = NR.compare_identity(sys.argv[1], sys.argv[2])
+print({k: r[k] for k in r if k != "detail"})
+print("IDENTITY PASS" if r["pass"] and r["ticks"] == 60 else "IDENTITY FAIL")
+sys.exit(0 if r["pass"] and r["ticks"] == 60 else 1)
+PY
+  exit $?
+fi
 if pgrep -af '[M]icroXRCEAgent|[m]icro-xrce-dds-agent|[m]icroxrce' >/dev/null; then
   echo "REFUSED: a uXRCE-DDS agent runs on the board (the 6C must be off or TELEM2 unplugged)"; exit 1
 fi

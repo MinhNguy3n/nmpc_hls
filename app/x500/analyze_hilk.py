@@ -153,6 +153,73 @@ def cpuidle_delta(before: Path, after: Path) -> dict | None:
             "latency_us": {st: next(a[c][st]["latency_us"] for c in a if st in a[c]) for st in tot}}
 
 
+def _q(v) -> dict | None:
+    v = np.asarray(v, float)
+    v = v[np.isfinite(v)]
+    if not v.size:
+        return None
+    return {"n": int(v.size), "median_ms": 1e3 * float(np.median(v)), "p90_ms": 1e3 * float(np.percentile(v, 90)),
+            "p99_ms": 1e3 * float(np.percentile(v, 99)), "max_ms": 1e3 * float(v.max())}
+
+
+def rtt_split(p) -> dict | None:
+    """go-rtt-diagnostic-session 3.1: per tick, with the server's stamps (stages columns 12-13, the board's monotonic
+    clock): out = t_srv_recv - t_send, server text = t_srv_send - t_srv_recv - compute, back = t_reply_parsed -
+    t_srv_send (kernel wake + GIL wait); and the main-thread callbacks overlapping each solve window (send -> reply
+    parsed) from cbspans.npz: count and overlap time, all callbacks and without the tick's own. Also the callback
+    rate per wall second by kind over the active phase. For all ticks and for the late ones (ready > 37 ms)."""
+    f = p / "stages.npz"
+    if not f.exists():
+        return None
+    st = np.load(f)["a"]
+    if st.shape[1] < 14:
+        return {"note": "no server stamps in this run's stages (older log)"}
+    w0, w1, comp = st[:, 5], st[:, 6], st[:, 9]
+    out, srv, back = st[:, 12] - w0, st[:, 13] - st[:, 12] - comp, w1 - st[:, 13]
+    late = (st[:, 7] - st[:, 1]) > CHARGE_SOLVE_S
+    r = {"stamped_ticks": int(np.isfinite(st[:, 12]).sum()), "ticks": int(len(st)), "late": int(late.sum())}
+    r["all"] = {"out": _q(out), "server_text": _q(srv), "back": _q(back), "compute": _q(comp),
+                "rtt_overhead": _q(w1 - w0 - comp)}
+    r["late_ticks"] = {"out": _q(out[late]), "server_text": _q(srv[late]), "back": _q(back[late]),
+                       "rtt_overhead": _q((w1 - w0 - comp)[late])} if late.any() else None
+    cf = p / "cbspans.npz"
+    if cf.exists():
+        z = np.load(cf)
+        sp, kinds = z["a"], [str(k) for k in z["kinds"]]
+        if len(sp):
+            sp = sp[np.argsort(sp[:, 0])]
+            tick_k = [i for i, k in enumerate(kinds) if "(tick)" in k]
+            n_all, t_all, n_x, t_x = (np.zeros(len(st)) for _ in range(4))
+            ends = np.maximum.accumulate(sp[:, 1])          # main-thread callbacks run one after another
+            for i, (a0, a1) in enumerate(zip(w0, w1)):
+                if not (np.isfinite(a0) and np.isfinite(a1)):
+                    continue
+                j0, j1 = np.searchsorted(ends, a0, "right"), np.searchsorted(sp[:, 0], a1, "left")
+                seg = sp[j0:j1]
+                ov = np.clip(np.minimum(seg[:, 1], a1) - np.maximum(seg[:, 0], a0), 0, None)
+                notick = ~np.isin(seg[:, 2], tick_k)
+                n_all[i], t_all[i], n_x[i], t_x[i] = len(seg), ov.sum(), notick.sum(), ov[notick].sum()
+            def cnt(v):
+                v = v[np.isfinite(v)]
+                return {"median": float(np.median(v)), "p90": float(np.percentile(v, 90)), "max": float(v.max())} \
+                    if v.size else None
+            r["callbacks_in_window"] = {
+                "all_ticks": {"count": cnt(n_all), "time": _q(t_all), "count_no_tick": cnt(n_x), "time_no_tick": _q(t_x)},
+                "late_ticks": {"count": cnt(n_all[late]), "time": _q(t_all[late]), "count_no_tick": cnt(n_x[late]),
+                               "time_no_tick": _q(t_x[late])} if late.any() else None}
+            a = info(p)
+            ev = {e["event"]: e["wall"] for e in a.get("events", [])}
+            if "phase active" in ev:
+                e1 = ev.get("phase hold_end", sp[-1, 1])
+                m = (sp[:, 0] >= ev["phase active"]) & (sp[:, 0] < e1)
+                dur = e1 - ev["phase active"]
+                r["callback_rate_active_per_wall_s"] = {kinds[int(k)]: float(np.sum(sp[m, 2] == k) / dur)
+                                                        for k in np.unique(sp[m, 2])}
+                r["callback_busy_frac_active"] = float((sp[m, 1] - sp[m, 0]).sum() / dur)
+    r["diag_config"] = info(p).get("diag_config")
+    return r
+
+
 def rss_stalls(p) -> dict:
     """go-gc-freeze-hilk-rerun 2 (reports, not gates): the node's RSS points and the stall report from arena.json,
     with the largest gaps per phase and the node's own full collections (go-replay-rule-hilk 2.2)."""
@@ -262,8 +329,10 @@ def stages(runs) -> dict | None:
     return t
 
 
-def plumb() -> dict:
-    p = A5.A3.latest("hilk_c3n_R1_seed6_*")
+def plumb(stage: str = "hilk", tag: str = "c3n_R1_seed6") -> dict:
+    """The plumbing criteria for one run (default the plumbing run; go-rtt-diagnostic-session: the diagnostic runs
+    hilkA/B/C and the acceptance runs hilkacc, by --stage/--tag)."""
+    p = A5.A3.latest(f"{stage}_{tag}_*")
     if p is None or not (p / "arena.json").exists():
         return {"pass": False, "reason": "no plumbing run (or no arena.json)"}
     a = info(p)
@@ -291,6 +360,7 @@ def plumb() -> dict:
     r["charge_fixed"] = a.get("charge_fixed")
     r["late_rtf1"] = late_rtf1([p])
     r.update(rss_stalls(p))
+    r["rtt_split"] = rtt_split(p)
     bs = r["board_stages_wall"] or {}
     r["ready_p99_ms"] = (bs.get("ready") or {}).get("p99_ms")
     r["pass_base"] = bool(r["outcome"] == "complete" and r["missed_ticks"] == 0 and r["model"] == MODEL
@@ -360,6 +430,7 @@ def evaluate() -> dict:
     out["board_stages_wall"] = stages(present and [hk[k] for k in present])
     out["topic_loss_per_run"] = {f"{k[0]}_seed{k[1]}": topic_loss(hk[k]) for k in present}
     out["rss_stalls_per_run"] = {f"{k[0]}_seed{k[1]}": rss_stalls(hk[k]) for k in present}
+    out["rtt_split_per_run"] = {f"{k[0]}_seed{k[1]}": rtt_split(hk[k]) for k in present}
     gaps = [(f"{k[0]}_seed{k[1]}", x["stalls"].get(g)) for k, x in zip(present, out["rss_stalls_per_run"].values())
             for g in ("callback_gap", "stream_gap") if x["stalls"].get(g)]
     out["largest_stall"] = max(gaps, key=lambda t: t[1]["gap_ms"]) if gaps else None
@@ -384,11 +455,13 @@ def evaluate() -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", choices=("spec", "plumb", "evaluate"))
+    ap.add_argument("--stage", default="hilk", help="plumb: the run's stage (hilk, hilkA/B/C, hilkacc)")
+    ap.add_argument("--tag", default="c3n_R1_seed6", help="plumb: the run's tag")
     a = ap.parse_args(argv)
     if a.what == "spec":
         spec()
         return 0
-    res = plumb() if a.what == "plumb" else evaluate()
+    res = plumb(a.stage, a.tag) if a.what == "plumb" else evaluate()
     print(json.dumps({k: v for k, v in res.items() if k != "report"}, indent=1, default=float)[:8000])
     return 0 if a.what != "plumb" or res.get("pass") else 1
 

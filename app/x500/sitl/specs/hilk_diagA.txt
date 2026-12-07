@@ -1,0 +1,6 @@
+# HIL-K diagnostic run A (go-rtt-diagnostic-session 3.2): run 5's configuration with the server's stamps
+# (px4cl_server.py t_srv line; the restarted server), the fixed 41 ms charge, GC pause. Plumbing criteria unchanged.
+# Run with HILK=1 HILK_CHECK=15 GT_OFF=1 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 REMOTE=10.42.0.29:5760
+# REMOTE_MODEL=px4cl_x500_est_h0_W8_axis (as hilk_plumb.txt); evaluate: analyze_hilk.py plumb --stage hilkA
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST
+hilkA c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_f

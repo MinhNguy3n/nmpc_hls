@@ -42,6 +42,7 @@ class RemoteSolver:
         self.owed = 0                    # replies of timed-out requests still to be discarded
         self.timing = []                 # (rtt_s, t_compute_s, t_hw_s) per completed solve
         self.marks = (float("nan"),) * 3  # (2026-12-06) the last solve: (call, request sent, reply read), monotonic
+        self.srv_marks = (float("nan"),) * 2  # (2026-12-07) the server's (request read, reply written) stamps, if sent
         self.timeouts = 0
 
     def _readline(self, timeout_s: float) -> str:
@@ -68,7 +69,7 @@ class RemoteSolver:
                 return rep
             if key == "error":
                 raise RuntimeError("server: " + ln)
-            if key in ("u", "Jrecomputed", "t_compute_us", "t_hw_us"):
+            if key in ("u", "Jrecomputed", "t_compute_us", "t_hw_us", "t_srv"):
                 rep[key] = [float(v) for v in vals]
 
     def solve(self, x, xref, u_curr, warm):
@@ -99,6 +100,7 @@ class RemoteSolver:
         t_rep = time.monotonic()
         rtt = t_rep - t0
         self.marks = (self._t_call, t0, t_rep)
+        self.srv_marks = tuple(rep["t_srv"][:2]) if len(rep.get("t_srv", [])) >= 2 else (float("nan"),) * 2
         nan = [float("nan")]
         self.timing.append((rtt, rep.get("t_compute_us", nan)[0] * 1e-6, rep.get("t_hw_us", nan)[0] * 1e-6))
         return np.asarray(rep["u"]).reshape(NH, NU), float(rep["Jrecomputed"][0])

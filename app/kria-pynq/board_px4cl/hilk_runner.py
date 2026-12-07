@@ -158,7 +158,13 @@ def main(argv=None) -> int:
             self.tsubs, self.tcheck, self.tcheck_end = [], {}, 0.0
             self.load, self.lock = [], threading.Lock()
             self.create_timer(0.5, self.poll)
+            self.pc_seen = None                  # (2026-12-07) the PC's run-control publisher, last seen state
             self.status({"state": "ready", "model": m, "server": a.server})
+            self.log("waiting for the PC's commands on /hilk/run_cmd")
+
+        def log(self, text):
+            """(2026-12-07, go-rtt-diagnostic-session 3.4) a timestamped line in the runner's terminal."""
+            print(f"[runner {time.strftime('%H:%M:%S')}] {text}", flush=True)
 
         def status(self, d):
             msg = String()
@@ -180,7 +186,11 @@ def main(argv=None) -> int:
             try:
                 cmd = json.loads(msg.data)
             except ValueError:
+                self.log("a command arrived that is not JSON; ignored")
                 return
+            self.log("command arrived: " + ("abort" if cmd.get("abort") else
+                                            f"decode check {cmd.get('check')} s" if cmd.get("check") else "run")
+                     + f" (run_id {cmd.get('run_id', '?')})")
             if cmd.get("abort"):
                 if self.proc is not None:
                     self.proc.send_signal(signal.SIGINT)
@@ -283,6 +293,11 @@ def main(argv=None) -> int:
             self.status({"state": state, "run_id": rid, "folder": str(self.out), "bytes": len(buf.getvalue()), **extra})
 
         def poll(self):
+            n_pc = self.count_publishers("/hilk/run_cmd")             # the PC's hilk_client while it runs
+            if (n_pc > 0) != self.pc_seen:
+                state = "appeared" if n_pc else ("not seen yet" if self.pc_seen is None else "is gone")
+                self.pc_seen = n_pc > 0
+                self.log(f"the PC's run-control publisher on /hilk/run_cmd: {state} ({n_pc})")
             if self.proc is None:
                 if self.tsubs and time.monotonic() > self.tcheck_end:      # a check command has run its time
                     self.finish_topic_check()

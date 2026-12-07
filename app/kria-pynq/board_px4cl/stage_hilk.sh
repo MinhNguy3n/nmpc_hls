@@ -12,7 +12,8 @@ FILES_X="sitl/arena_node.py sitl/px4_iface.py build_px4cl.py charged_delay.py hi
  planner_cl.py px4cl_model.py px4cl_fast.py references.py rigid_body.py state_bridge.py state_est.py supervisor.py
  params/px4cl_points/x500_est_h0.json params/px4cl_points/mockup_s5a.json params/board_solve_times_20261121T025444Z.csv
  params/hil_w8_rtt_20261206.csv params/link_down_odom_20261127.csv params/link_down_lpos_20261127.csv
- sitl/node_replay.py sitl/fake_ros.py params/replay/hilw8_R1_seed6.npz params/replay/hilw8_R2_seed6.npz"
+ sitl/node_replay.py sitl/fake_ros.py params/replay/hilw8_R1_seed6.npz params/replay/hilw8_R2_seed6.npz
+ params/replay/slice_R1_seed6_60.npz params/replay/slice_R1_seed6_60_identity_ref.npz"
 for f in $FILES_X; do [ -f "$X/$f" ] || { echo "missing $X/$f"; exit 1; }; done
 T=$(mktemp -d)
 mkdir -p "$T/app/x500/sitl" "$T/app/x500/params/px4cl_points" "$T/app/x500/params/replay" "$T/app/kria-pynq/board_px4cl"
