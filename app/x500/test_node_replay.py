@@ -113,6 +113,22 @@ def test_gc_pause_runs_no_full_collection(tmp_path):
     assert s["stalls"]["callback_gap"]["gap_ms"] > 0 and s["stalls"]["stream_gap"]["phase"] in ("active", "hold_end")
 
 
+def test_node_logs_its_own_full_collections(tmp_path):
+    """go-replay-rule-hilk 2.2: the node's arena.json stalls.gc_full lists its generation-2 collections with phase;
+    without the GC pause a whole recorded run has at least one, and the list matches the replay's own GC log."""
+    inp = HERE / "params/replay/hilw8_R1_seed6.npz"
+    r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/node_replay.py"), str(inp), str(tmp_path / "rep"),
+                        "--clock", "lockstep", "--gc-log", "--node-args=--charge-fixed 0.037"], capture_output=True,
+                       text=True, timeout=600)
+    assert r.returncode == 0, r.stderr[-2000:]
+    gf = json.loads((tmp_path / "rep/arena.json").read_text())["stalls"]["gc_full"]
+    g = np.load(tmp_path / "rep/gc_log.npz")["a"]
+    g2 = g[g[:, 2] == 2]                     # (the replay's log also holds collections before the node exists)
+    assert gf["n"] >= 1 and all(np.min(np.abs(g2[:, 0] - x["wall"])) < 1e-3 for x in gf["list"]), (gf, g2)
+    assert all(x["phase"] in ("preflight", "takeoff", "hover_start", "active", "hold_end", "land") and x["ms"] > 0
+               for x in gf["list"])
+
+
 def test_gc_pause_keeps_identity_on_the_slice(tmp_path):
     r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/node_replay.py"), str(SLICE), str(tmp_path / "rep"),
                         "--clock", "lockstep", "--node-args=--gc-pause-active"], capture_output=True, text=True,

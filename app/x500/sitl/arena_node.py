@@ -934,6 +934,19 @@ def run(a) -> int:
     if a.switch_interval > 0:              # (2026-12-06, go-node-speed-hilk 3.2) how soon a waiting thread (the solve
         sys.setswitchinterval(a.switch_interval)   # worker on a reply or a new job) gets the GIL; scheduling only
     node = Arena()
+    # (go-replay-rule-hilk 2.2) the node's own full (generation 2) collections, with wall time, length and phase:
+    # one monotonic call per collection; the phase is read, not computed (no clock call inside the GC)
+    gc_full, gc_t0 = [], [0.0]
+
+    def gc_cb(ph, inf):
+        if inf.get("generation") != 2:
+            return
+        if ph == "start":
+            gc_t0[0] = time.monotonic()
+        else:
+            gc_full.append({"wall": gc_t0[0], "ms": 1e3 * (time.monotonic() - gc_t0[0]),
+                            "phase": getattr(node, "phase", None), "collected": inf.get("collected")})
+    gc.callbacks.append(gc_cb)
     t_wall0 = time.monotonic()
     try:
         while rclpy.ok() and node.phase != "done" and time.monotonic() - t_wall0 < a.wall_limit:
@@ -950,6 +963,7 @@ def run(a) -> int:
         label = run_label(a.gt_topic, a.px4cl_point if cl else None)
         if nmpc and node.hil:
             label = "HIL engineering (Gazebo SITL plant, KV260 board solver over TCP; no tracking claim); " + label
+        gc.callbacks.remove(gc_cb)                            # (the after-run collection is not the node's run)
         rss_end = {"rss_kb": rss_kb(), "t_sim": node.now(), "gc_freeze_count": gc.get_freeze_count()}
         if a.gc_pause_active:     # what the freeze left behind: the objects one full collection frees after the run
             gc.unfreeze()         # (the node has stopped spinning; a stall here costs nothing)
@@ -990,7 +1004,10 @@ def run(a) -> int:
                            **{f"{k}_gap": max(v.values(), key=lambda m: m["gap_ms"]) if v else None
                               for k, v in node.gap.items()},
                            **{f"{k}_gap_per_phase": v for k, v in node.gap.items()},
-                           "first_callback_wall": node.first_cb_wall},
+                           "first_callback_wall": node.first_cb_wall,
+                           "gc_full": {"label": "the node's generation-2 collections during the run (wall start, "
+                                                "length, phase); the after-run RSS collection not included",
+                                       "n": len(gc_full), "list": gc_full}},
                 "log_columns": {
                     "odom": "t_recv_sim t_recv_wall t_px4 t_px4_sample valid x(12)",
                     "gt": "t_sim x y z qw qx qy qz (ENU / FLU->ENU)",

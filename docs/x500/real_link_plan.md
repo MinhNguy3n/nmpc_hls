@@ -323,6 +323,16 @@
     leaving active and at the end, and how many objects one full collection frees after the run (`arena.json`
     `rss`). In the PC replay of an 800-tick HIL run: 50.6 → 75.5 MB over the active phase (mostly retained log rows),
     and 0 objects freed after the run.
+  - **On the board** (session-4 replay, bench, 40 s of active phase): +24.4 / +24.7 MB (R1 / R2), and 0 objects
+    freed after the run.
+    - **So the growth is the node's in-memory logs, not uncollected cycles,** and it would be there with the GC
+      running too. The rate is about **0.6 MB/s while active**.
+    - **Estimate:**
+      - the longest planned run in this plan, the 5 min hover of §2's delay measurement: about 0.18 GB;
+      - an identification flight of 1.5–2 min (§5.1): about 0.05–0.07 GB;
+      - 15 min: about 0.55 GB.
+    - **Against:** the board's 3.9 GB, with 3.1–3.2 GB available in the HIL-K sessions (`hilk_check.sh`).
+    - **Not a constraint for these missions.** For longer runs the logs would be flushed to disk in chunks.
   - **If growth matters:** generation-0 collections can stay enabled while active, but only with their pause measured
     on the A53.
 - **A stall of the node's process starves PX4's offboard stream** (recorded 2026-12-06, go-gc-freeze-hilk-rerun

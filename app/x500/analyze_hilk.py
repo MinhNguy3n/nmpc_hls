@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -124,10 +125,43 @@ def late_rtf1(runs) -> dict | None:
             "pass": late / n <= LATE_MAX_FRAC and longest < 3, "per_run": per}
 
 
+def cpuidle_usage(path: Path) -> dict | None:
+    """hilk_check.sh's cpuidle lines -> {cpu: {state name: usage count}} (go-replay-rule-hilk 2.1)."""
+    if not path.exists():
+        return None
+    out, cpu = {}, None
+    for ln in path.read_text().splitlines():
+        m = re.match(r"^(cpu\d+): governor", ln)
+        if m:
+            cpu = m.group(1)
+            continue
+        m = re.match(r"^\s+idle state\d+: (\S+) latency (\d+) us .* usage (\d+)", ln)
+        if m and cpu:
+            out.setdefault(cpu, {})[m.group(1)] = {"latency_us": int(m.group(2)), "usage": int(m.group(3))}
+    return out or None
+
+
+def cpuidle_delta(before: Path, after: Path) -> dict | None:
+    """The per-CPU, per-state idle entries over the HIL-K session (after - before), and each state's share."""
+    b, a = cpuidle_usage(before), cpuidle_usage(after)
+    if not b or not a:
+        return {"before": str(before) if b else None, "after": str(after) if a else None, "note": "read-out missing"}
+    d = {c: {st: a[c][st]["usage"] - b[c][st]["usage"] for st in a[c] if st in b.get(c, {})} for c in a}
+    tot = {st: sum(d[c].get(st, 0) for c in d) for st in {s for c in d for s in d[c]}}
+    n = sum(tot.values()) or 1
+    return {"delta_per_cpu": d, "delta_total": tot, "share": {st: v / n for st, v in tot.items()},
+            "latency_us": {st: next(a[c][st]["latency_us"] for c in a if st in a[c]) for st in tot}}
+
+
 def rss_stalls(p) -> dict:
-    """go-gc-freeze-hilk-rerun 2 (reports, not gates): the node's RSS points and the stall report from arena.json."""
+    """go-gc-freeze-hilk-rerun 2 (reports, not gates): the node's RSS points and the stall report from arena.json,
+    with the largest gaps per phase and the node's own full collections (go-replay-rule-hilk 2.2)."""
     a = info(p)
-    return {"rss": a.get("rss"), "stalls": {k: v for k, v in (a.get("stalls") or {}).items() if not k.endswith("_phase")}}
+    st = a.get("stalls") or {}
+    out = {k: v for k, v in st.items() if not k.endswith("_phase") and k != "label"}
+    for k in ("callback_gap_per_phase", "stream_gap_per_phase"):
+        out[k] = {ph: round(m["gap_ms"], 2) for ph, m in (st.get(k) or {}).items()}
+    return {"rss": a.get("rss"), "stalls": out}
 
 
 def c3nf() -> dict:
@@ -300,6 +334,8 @@ def evaluate() -> dict:
                                   if any(("hilk", r, s) in R for s in SEEDS)}
     gov = LOGS / "board_replay" / "hilk_check3.txt"
     out["governor_readout"] = gov.read_text() if gov.exists() else None
+    out["cpuidle_usage"] = cpuidle_delta(LOGS / "board_replay" / "hilk_check4_before.txt",
+                                         LOGS / "board_replay" / "hilk_check4_after.txt")
     tx = [np.load(hk[k] / "tickx.npz")["a"] for k in present]
     tx = np.vstack(tx) if tx else np.zeros((0, 14))
     solved = tx[np.isfinite(tx[:, 12])] if len(tx) else tx

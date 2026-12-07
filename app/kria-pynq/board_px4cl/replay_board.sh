@@ -14,8 +14,10 @@
 # session3 (go-fixed-charge-hilk 3.4): R1 + R2 live with the HIL-K node options (--charge-fixed 0.037
 # --gc-pause-active); prints d_node (median/p99/max), ready p99, the late fraction against 37 ms, the RTT overhead,
 # and the GC log (collections, full ones, the longest). ~2 min.
-# session4 (go-gc-freeze-hilk-rerun 3.1): the same runs, plus the RSS points and the stall report; prints
-# "STOP" if the run logs a full (gen 2) collection or the max d_node exceeds 12 ms.
+# session4 (go-gc-freeze-hilk-rerun 3.1, rule as clarified in go-replay-rule-hilk 1): the same runs, plus the RSS
+# points and the stall report; prints "STOP" if a full (gen 2) collection starts at or after the node's first
+# callback and before the run's end (the after-run RSS collection excluded), if the markers are missing, or if the
+# max d_node exceeds 12 ms; otherwise "PASS".
 # Refuses if a uXRCE-DDS agent runs (the 6C must be off or TELEM2 unplugged) or the server is not answering.
 set -uo pipefail
 MODE=${1:-profile}
@@ -67,6 +69,7 @@ elif [ "$MODE" = session3 ] || [ "$MODE" = session4 ]; then
   done
   python3 - "$OUT" <<'PY'
 import json, sys, numpy as np
+stops = []
 for r in ("R1", "R2"):
     st = np.load(f"{sys.argv[1]}/{r}_live_f/stages.npz")["a"]
     dn = 1e3 * ((st[:, 5] - st[:, 1]) + (st[:, 7] - st[:, 6])); rdy = 1e3 * (st[:, 7] - st[:, 1])
@@ -90,8 +93,35 @@ for r in ("R1", "R2"):
         m = sl.get(k) or {}
         print(f"    largest {k}: {m.get('gap_ms', float('nan')):.1f} ms at t_sim {m.get('t_sim', float('nan')):.2f} "
               f"({m.get('phase')})")
-    if g.get("gen2") or dn.max() > 12:
-        print(f"    STOP ({r}): a full collection in the run or max d_node > 12 ms; no plumbing run")
+    # 3.1's stop rule (go-replay-rule-hilk 1): a generation-2 collection starting at or after the node's first
+    # callback and before the end of the run (the after-run RSS collection excluded); markers missing -> stop
+    fcb, b = gw.get("first_callback_wall"), gw.get("build_wall")
+    try:
+        gl = np.load(f"{sys.argv[1]}/{r}_live_f/gc_log.npz")["a"]
+        aft = rs["end"]["after_full_collect"]["wall_start"]
+        ev = sorted((e["wall"], e["event"][6:]) for e in json.load(open(f"{sys.argv[1]}/{r}_live_f/arena.json"))["events"]
+                    if e["event"].startswith("phase "))
+    except (OSError, KeyError, TypeError) as ex:
+        gl = aft = None; ev = []
+        print(f"    marker data missing: {ex!r}")
+    if fcb is None or b is None or gl is None or aft is None:
+        stops.append(f"{r}: the markers are missing (first callback {fcb}, build {b}); don't infer")
+        continue
+    late = gl[(gl[:, 2] == 2) & (gl[:, 0] >= fcb) & (gl[:, 0] < aft)]
+    for g0, g1, _, _ in late:
+        ph = ([n for w, n in ev if w <= g0] or ["preflight"])[-1]
+        stops.append(f"{r}: a full collection after the first callback at {g0:.3f} s ({g0 - fcb:.2f} s after it), "
+                     f"phase {ph}, {1e3 * (g1 - g0):.1f} ms")
+    if dn.max() > 12:
+        stops.append(f"{r}: max d_node {dn.max():.1f} ms > 12 ms")
+print()
+if stops:
+    print("STOP: no plumbing run (don't start hilk_start.sh); report:")
+    for x in stops:
+        print("  " + x)
+else:
+    print("PASS (3.1): 0 full collections after the node's first callback in R1 and R2, max d_node <= 12 ms; "
+          "start hilk_start.sh")
 PY
 else
   for R in R1 R2; do
