@@ -13,14 +13,18 @@ FILES_X="sitl/arena_node.py sitl/px4_iface.py build_px4cl.py charged_delay.py hi
  params/px4cl_points/x500_est_h0.json params/px4cl_points/mockup_s5a.json params/board_solve_times_20261121T025444Z.csv
  params/hil_w8_rtt_20261206.csv params/link_down_odom_20261127.csv params/link_down_lpos_20261127.csv
  sitl/node_replay.py sitl/fake_ros.py params/replay/hilw8_R1_seed6.npz params/replay/hilw8_R2_seed6.npz
- params/replay/slice_R1_seed6_60.npz params/replay/slice_R1_seed6_60_identity_ref.npz"
+ params/replay/slice_R1_seed6_60.npz params/replay/slice_R1_seed6_60_identity_ref.npz
+ sitl/bench_pub.py sitl/lean_check.py params/bench/bench_hilw8_c3n_R1_seed6.npz params/bench/bench_hilw8_c3n_R2_seed6.npz
+ params/bench/bench_hilw8_c3n_R1_seed7.npz params/bench/bench_hilw8_c3n_R2_seed7.npz params/bench/bench_hilw8_c3n_R1_seed8.npz
+ params/bench/bench_hilw8_c3n_R2_seed8.npz"
 for f in $FILES_X; do [ -f "$X/$f" ] || { echo "missing $X/$f"; exit 1; }; done
 T=$(mktemp -d)
-mkdir -p "$T/app/x500/sitl" "$T/app/x500/params/px4cl_points" "$T/app/x500/params/replay" "$T/app/kria-pynq/board_px4cl"
+mkdir -p "$T/app/x500/sitl" "$T/app/x500/params/px4cl_points" "$T/app/x500/params/replay" "$T/app/x500/params/bench" \
+  "$T/app/kria-pynq/board_px4cl"
 for f in $FILES_X; do cp "$X/$f" "$T/app/x500/$f"; done
 cp "$K/quadrotor.py" "$T/app/kria-pynq/"
 cp "$K/board_px4cl/hilk_runner.py" "$K/board_px4cl/hilk_start.sh" "$K/board_px4cl/hilk_check.sh" \
-   "$K/board_px4cl/replay_board.sh" "$T/app/kria-pynq/board_px4cl/"
+   "$K/board_px4cl/replay_board.sh" "$K/board_px4cl/bench_board.sh" "$T/app/kria-pynq/board_px4cl/"
 (cd "$T" && find app -type f | sort | xargs sha256sum) > "$T/MANIFEST.sha256"
 tar -C "$T" -cf - app MANIFEST.sha256 | ssh "$HOST" 'set -e; mkdir -p ~/x500_hil/hilk && tar -C ~/x500_hil/hilk -xf - &&
   cd ~/x500_hil/hilk && sha256sum -c --quiet MANIFEST.sha256 && echo "staged and verified: $(wc -l < MANIFEST.sha256) files in ~/x500_hil/hilk"'

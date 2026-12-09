@@ -84,6 +84,20 @@ def ref_p(name: str, t: float) -> tuple[float, float, float]:
     return RADIUS * math.cos(a), RADIUS * math.sin(a), z
 
 
+def ref_yaw(name: str, t: float, yaw_mode: str = "tangent") -> float:
+    """ref_at(name, t, yaw_mode).yaw by the same operations (2026-12-07, go-callbacks-vehicle-bench 2: the node's
+    stream needs only the yaw; test_state_bridge_lean checks equality bit for bit)."""
+    if name not in NAMES:
+        raise ValueError(name)
+    tc = min(max(t, 0.0), DURATION)
+    a = OMEGA * tc
+    if yaw_mode == "tangent":
+        return a + math.pi / 2
+    if yaw_mode == "constant":
+        return math.pi / 2
+    raise ValueError(yaw_mode)
+
+
 def solver_xref(name: str, t0: float, horizon: int, ts: float, yaw_mode: str = "tangent") -> np.ndarray:
     """(horizon, 12) solver reference for stages t0 + (i+1) ts: position, angles (0, 0, psi), velocity,
     Euler-angle rates (0, 0, psi_dot), as quadrotor.reference_horizon lays it out."""

@@ -99,6 +99,25 @@ class Plan:
         return self.setpoint(t)[0]
 
 
+def lean_tables(plan: Plan) -> Plan:
+    """(2026-12-07, go-callbacks-vehicle-bench 2) the plan's setpoint tables as plain floats, made once by the solve
+    worker: p_sp rows (states[:, 9:12]) and v_sp rows (useq * U_SCALE, elementwise as in setpoint)."""
+    plan.lean = (plan.states[:, 9:12].tolist(), (plan.useq * M.U_SCALE).tolist())
+    return plan
+
+
+def setpoint_lean(plan: Plan, t: float):
+    """Plan.setpoint(t) from lean_tables, the same values (elementwise (1 - a) * p_i + a * p_i+1, as numpy does)."""
+    ps, vs = plan.lean
+    s = (t - plan.t_apply) / TS
+    s = min(max(s, 0.0), NH - 1e-9)
+    i = int(math.floor(s))
+    a = s - i
+    b = 1 - a
+    p0, p1 = ps[i], ps[i + 1]
+    return (b * p0[0] + a * p1[0], b * p0[1] + a * p1[1], b * p0[2] + a * p1[2]), tuple(vs[i]), float("nan")
+
+
 class PlanSequencer(PL.PlanSequencer):
     def __init__(self):
         self.u_curr = np.zeros(NU)

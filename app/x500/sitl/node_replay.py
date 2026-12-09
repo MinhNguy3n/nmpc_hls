@@ -114,6 +114,9 @@ class Driver:
         self.wall0 = self.tsim0 = None
         self.stub = None
         self.cap_x = {}
+        self.drop_odom, self.drop_seed, self.dropped = None, 0, 0
+        self.pub_log = None                         # (2026-12-07) published messages, for the identity rule (lockstep;
+        self.lockstep_capture = clock == "lockstep"  # a fake_ros.PubLog, made at install)
         self.t_active = float(self.meta["active_t0"])
         self.t_paced = float(inp["ticks"][0, 1]) - 0.3
         self.lag = []                                        # paced: how late each event was delivered (s)
@@ -154,6 +157,18 @@ class Driver:
             c = tm - 0.010
             ev.append((float(tm), 3, "PoseStamped", G.PoseStamped(header=fake_ros.Msg(stamp=fake_ros.Msg(
                 sec=int(c), nanosec=int(round((c - int(c)) * 1e9)))))))
+        if self.drop_odom:                           # (2026-12-07, go-charge46-hilk 1) odometry losses, descriptive
+            kind_, val = self.drop_odom.split(":")
+            odo = [i for i, e in enumerate(ev) if e[2] == "VehicleOdometry"]
+            if kind_ == "rand":
+                rng = np.random.default_rng(int(self.drop_seed))
+                gone = set(np.array(odo)[rng.random(len(odo)) < float(val)].tolist())
+            else:                                    # "tick:S": the messages arriving within S after a tick start
+                tt = np.sort(self.inp["ticks"][:, 1])
+                gone = {i for i in odo if (lambda j: j > 0 and ev[i][0] - tt[j - 1] < float(val))(
+                    int(np.searchsorted(tt, ev[i][0], side="right")))}
+            self.dropped = len(gone)
+            ev = [e for i, e in enumerate(ev) if i not in gone]
         ev.append((self.t_active, 0, "active", None))
         ev += [(float(t), 4, "stream", None) for t in self.inp["stream_t"]]
         ev += [(float(t), 5, "tick", int(k)) for k, t in self.inp["ticks"]]
@@ -255,8 +270,16 @@ def compare_identity(ref: Path, new: Path) -> dict:
     x_rel = float(np.max(np.abs(a["x"] - b["x"]) / np.maximum(np.abs(a["x"]), 1e-300))) if same_k else float("inf")
     sa, sb = a["stream"], b["stream"]
     sp = sa.shape == sb.shape and bool(np.array_equal(np.nan_to_num(sa, nan=-7e77), np.nan_to_num(sb, nan=-7e77)))
+    # (2026-12-07, go-callbacks-vehicle-bench 2) the published setpoint and offboard-mode messages, field by field
+    # at every stream instant (as the real messages hold them), when both files carry them
+    pub = None
+    if "pub" in a.files and "pub" in b.files:
+        pa, pb = a["pub"], b["pub"]
+        pub = pa.shape == pb.shape and bool(np.array_equal(np.nan_to_num(pa, nan=-7e77), np.nan_to_num(pb, nan=-7e77)))
     return {"ticks": int(len(ka)), "same_ticks": same_k, "request_identical": req, "x_max_rel": x_rel,
-            "x_ok": x_rel <= 1e-12, "setpoints_identical": sp, "pass": bool(same_k and req and x_rel <= 1e-12 and sp)}
+            "x_ok": x_rel <= 1e-12, "setpoints_identical": sp, "messages_identical": pub,
+            "messages_compared": int(len(a["pub"])) if pub is not None else 0,
+            "pass": bool(same_k and req and x_rel <= 1e-12 and sp and pub is not False)}
 
 
 def main(argv=None) -> int:
@@ -273,6 +296,10 @@ def main(argv=None) -> int:
     ap.add_argument("--profile", action="store_true")
     ap.add_argument("--gc-log", action="store_true", help="log Python's garbage collections (gc.callbacks, monotonic)")
     ap.add_argument("--verbose", action="store_true", help="print the node's events (normal run level)")
+    ap.add_argument("--drop-odom", default=None, metavar="rand:FRAC|tick:S",
+                    help="drop odometry messages (descriptive sensitivity, not identity): a random fraction, or those "
+                         "arriving within S after a tick start (the node busy in its tick, KEEP_LAST 1)")
+    ap.add_argument("--drop-seed", type=int, default=1)
     a = ap.parse_args(argv)
     ag = agent_running()
     if ag:
@@ -282,7 +309,10 @@ def main(argv=None) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     drv = Driver(inp, a.clock, quiet=not a.verbose)
+    drv.drop_odom, drv.drop_seed = a.drop_odom, a.drop_seed
     fake_ros.install(drv)
+    if drv.lockstep_capture:
+        drv.pub_log = drv.PubLog()
     import arena_node as AN
     import hil_link as HL
     meta = drv.meta
@@ -339,7 +369,7 @@ def main(argv=None) -> int:
     tbl = stage_table(st)
     summ = {"label": "bench (replayed inputs; " + ("board" if Path("/sys/class/fpga_manager").exists() else "PC")
             + "), node = arena_node.py on fake_ros", "not_in_replay": NOT_IN_REPLAY, "inputs": meta["run"],
-            "input_label": meta["label"], "clock": a.clock, "solver": a.solver, "tick_logs": not a.no_tick_logs,
+            "input_label": meta["label"], "drop_odom": a.drop_odom, "odom_dropped": drv.dropped, "clock": a.clock, "solver": a.solver, "tick_logs": not a.no_tick_logs,
             "profile": a.profile, "node_args_extra": a.node_args, "ticks": int(len(st)), "node_exit": rc, "stages_wall": tbl,
             "hil": info.get("hil"), "late_after_t_apply_rtf1": (info.get("hil") or {}).get("late_after_t_apply"),
             "rss": info.get("rss"), "stalls": info.get("stalls")}
@@ -379,7 +409,8 @@ def main(argv=None) -> int:
         stream = np.array(np.load(out / "stream.npz")["a"])[len(inp["stream0"]):]
         req = np.array([drv.stub.requests[k].decode() for k in ks]) if drv.stub else np.array([])
         np.savez_compressed(out / "identity.npz", k=np.array(ks), req=req,
-                            x=np.array([drv.cap_x[k] for k in ks]), stream=stream[:, [0, *range(2, stream.shape[1])]])
+                            x=np.array([drv.cap_x[k] for k in ks]), stream=stream[:, [0, *range(2, stream.shape[1])]],
+                            pub=drv.pub_log.rows() if drv.pub_log is not None else np.zeros((0, 17)))
         rx = {int(r[0]): r[1:] for r in inp["rec_xpred"]}
         dx = np.array([drv.cap_x[k] - rx[k] for k in ks if k in rx])
         summ["vs_recorded_run_x_pred"] = {"p_max_abs_m": float(np.abs(dx[:, 0:3]).max()),

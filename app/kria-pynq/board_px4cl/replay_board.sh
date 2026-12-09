@@ -21,7 +21,8 @@
 # identity "NODE_ARGS" (go-rtt-diagnostic-session 3.2, before runs B and C): the 60-tick slice in lockstep with the
 # recorded replies (no server needed) under the given node options, against the staged reference
 # (params/replay/slice_R1_seed6_60_identity_ref.npz); prints "IDENTITY PASS" or "IDENTITY FAIL". Run it in the
-# board state of the run that follows (e.g. with cpu-sleep-0 disabled for C). ~1 min.
+# board state of the run that follows (e.g. with cpu-sleep-0 disabled for C). ~1 min. Since 2026-12-07 it also runs
+# sitl/lean_check.py (the lean callbacks' conversions against the originals, bit for bit, on this board's numpy).
 # Refuses if a uXRCE-DDS agent runs (the 6C must be off or TELEM2 unplugged) or the server is not answering.
 set -uo pipefail
 MODE=${1:-profile}
@@ -44,7 +45,10 @@ print({k: r[k] for k in r if k != "detail"})
 print("IDENTITY PASS" if r["pass"] and r["ticks"] == 60 else "IDENTITY FAIL")
 sys.exit(0 if r["pass"] and r["ticks"] == 60 else 1)
 PY
-  exit $?
+  rc=$?
+  # (2026-12-07) the lean callbacks' building blocks against the originals on this board's numpy
+  python3 "$APP/sitl/lean_check.py" --inputs "$APP/params/bench" || rc=1
+  exit $rc
 fi
 if pgrep -af '[M]icroXRCEAgent|[m]icro-xrce-dds-agent|[m]icroxrce' >/dev/null; then
   echo "REFUSED: a uXRCE-DDS agent runs on the board (the 6C must be off or TELEM2 unplugged)"; exit 1

@@ -1,0 +1,27 @@
+# Option-2 variant (go-callbacks-vehicle-bench 5): args/c3n_fl.args (+ --lean-callbacks).
+# HIL-K block, 20 runs (go-rtt-diagnostic-session 3.3): C3N on R1 and R2 x seeds 6-15 in the selected configuration
+# (args/c3n_f.args; C: with cpu-sleep-0 disabled). All 20 here, R1 seed 6 included: the plumbing runs of this
+# session (run 5, A/B/C, acceptance) are other configurations or stages and are not block runs. Run with
+# HILK=1 GT_OFF=1 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 REMOTE=10.42.0.29:5760 REMOTE_MODEL=px4cl_x500_est_h0_W8_axis
+# (no decode check), after moving hilk_c3n_R1_seed6_20261207_045709 (run 5) aside; evaluate: analyze_hilk.py evaluate
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST
+hilk c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed6 px4cl R2 6 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed7 px4cl R1 7 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed7 px4cl R2 7 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed8 px4cl R1 8 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed8 px4cl R2 8 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed9 px4cl R1 9 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed9 px4cl R2 9 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed10 px4cl R1 10 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed10 px4cl R2 10 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed11 px4cl R1 11 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed11 px4cl R2 11 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed12 px4cl R1 12 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed12 px4cl R2 12 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed13 px4cl R1 13 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed13 px4cl R2 13 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed14 px4cl R1 14 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed14 px4cl R2 14 0.0 8 1 n2b c3n_fl
+hilk c3n_R1_seed15 px4cl R1 15 0.0 8 1 n2b c3n_fl
+hilk c3n_R2_seed15 px4cl R2 15 0.0 8 1 n2b c3n_fl

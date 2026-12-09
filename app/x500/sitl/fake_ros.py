@@ -50,12 +50,49 @@ def install(driver) -> None:
                 print(f"[replay] {msg}", flush=True)
         warning = error = info
 
+    import numpy as np
+
+    def _f32(v, k):
+        v = np.full(k, np.nan) if v is None else np.asarray(v, dtype=np.float64).reshape(-1)
+        return np.asarray(v, dtype=np.float32).astype(np.float64)
+
+    class PubLog:
+        """The captured rows in a preallocated float64 buffer (not GC-tracked, unlike a list of lists: the capture
+        must not move the node's garbage-collector thresholds, which test_gc_pause_runs_no_full_collection checks)."""
+        def __init__(self, width: int = 17):
+            self.buf, self.n = np.empty((4096, width)), 0
+
+        def append(self, row):
+            if self.n == len(self.buf):
+                self.buf = np.concatenate([self.buf, np.empty_like(self.buf)])
+            self.buf[self.n] = row
+            self.n += 1
+
+        def rows(self) -> np.ndarray:
+            return self.buf[:self.n].copy()
+    driver.PubLog = PubLog
+
     class _Pub:
+        """(2026-12-07, go-callbacks-vehicle-bench 2) every published TrajectorySetpoint and OffboardControlMode is
+        captured field by field, at publish time and as the real message would hold it (float32 fields cast to
+        float32), into driver.pub_log: [kind (1 = setpoint, 2 = offboard mode), replay time, fields...]."""
         def __init__(self, cls, topic):
             self.cls, self.topic, self.n = cls, topic, 0
 
         def publish(self, m):
             self.n += 1
+            log = getattr(driver, "pub_log", None)
+            if log is None:
+                return
+            name = self.cls.__name__
+            if name == "TrajectorySetpoint":
+                g = lambda f, k: _f32(getattr(m, f, None), k)                       # noqa: E731
+                log.append([1.0, driver.t, float(getattr(m, "timestamp", 0)), *g("position", 3), *g("velocity", 3),
+                            *g("acceleration", 3), *g("jerk", 3), *g("yaw", 1), *g("yawspeed", 1)])
+            elif name == "OffboardControlMode":
+                b = [float(bool(getattr(m, f, False))) for f in ("position", "velocity", "acceleration", "attitude",
+                                                                  "body_rate", "thrust_and_torque", "direct_actuator")]
+                log.append([2.0, driver.t, float(getattr(m, "timestamp", 0)), *b, *([np.nan] * 7)])
 
     class Node:
         def __init__(self, name, parameter_overrides=None, **_):

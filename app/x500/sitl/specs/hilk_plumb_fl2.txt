@@ -1,0 +1,17 @@
+# HIL-K plumbing run (go-k2-hilk-delay-stress section 5): C3N R1 seed 6; must be complete, 0 missed ticks,
+# node CPU time logged, N2b on every tick (analyze_hilk.py plumb); plus (go-fixed-charge-hilk 3.3) from the
+# run's wall-time stages: ready p99 <= 37 ms, and at RTF 1 a late fraction (ready > 37 ms) <= 1 %, no 3
+# consecutive. If it fails: stop; the charge is not adjusted after seeing data.
+# THIS RUN (go-charge46-hilk 3.3): the gates at 42 ms instead -- ready p99 <= 42 ms, late (ready > 42 ms)
+# <= 8 of 800 at RTF 1, fewer than 3 consecutive, d_node p99 <= 12 ms; stage hilkL2.
+# Configuration (go-node-speed-hilk section 1): HILK_CHECK=15 GT_OFF=1 (the decode check at the session's
+# start, the board's ground-truth subscription off), the PC recorder on (always with HILK=1), no clock relay;
+# on the board the receive buffers >= 26214400 (hilk_start.sh refuses otherwise) and the runner's best-effort
+# clock. The earlier attempts are kept in hilk_attempt1/ and hilk_attempt2/.
+# Charge (go-charge46-hilk): fixed, 42 ms solve part + T_HOST_PX4 4 ms = 46 ms on every tick
+# (args/c3n_fl2.args: --charge-fixed 0.042 --gc-pause-active --lean-callbacks; timing only).
+# Run with HILK=1 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 REMOTE=10.42.0.29:5760 REMOTE_MODEL=px4cl_x500_est_h0_W8_axis (REMOTE is the server
+# on the board itself, at the address serve_px4cl.sh binds; a local connection for the board-side node), with the board running serve_px4cl.sh overlay-px4cl-w8
+# and hilk_start.sh, the 6C off or TELEM2 unplugged, no uXRCE-DDS agent on the board. Stress emulation off.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST
+hilkL2 c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2

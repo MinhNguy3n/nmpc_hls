@@ -284,6 +284,27 @@
 - **The late fraction** (plans ready after their t_apply) is monitored in the flight logs (the node's stages log).
 - **d_down stays with N2b's timestamps,** not with the charge.
 
+**Re-derived from the vehicle-rate bench** (2026-12-08, go-charge46-hilk section 2; `docs/x500/vehicle_rate_bench_spec.md`):
+- **Why:** the 37 ms solve part came from a replay without DDS traffic, plus a 1.5 ms allowance. At the vehicle's message
+  rates (the bench: the node on system time, live against the W8 server, inputs at 100/50 Hz) that allowance proved too
+  small. Option 2's three runs had ready p99 36.84, 36.85 and 38.40 ms, and 4, 5 and 14 ticks late against 37 ms.
+- **The value:** solve part = ⌈max over those three runs of the ready p99 (38.40 ms) + 3 ms⌉ = **42 ms**;
+  + `T_HOST_PX4` 4 ms = **46 ms** on every tick (`--charge-fixed 0.042`).
+- **The label:** set after seeing bench data. It is therefore validated on three bench runs whose inputs were not used to
+  set it (R2 seed 7, R1 seed 8, R2 seed 8; each must pass ready p99 ≤ 42 ms, at most 8 of 800 late, fewer than 3
+  consecutive, d_node p99 ≤ 12 ms).
+- **Descriptive only:** the five session-2 bench runs had 0 late ticks at 42 ms (ready max 40.27 ms). They set the value,
+  so they don't validate it.
+- **Outcome (2026-12-08/09):**
+  - **Validation bench:** all three passed. Ready p99 was 37.11–37.54 ms, with 0 late ticks; d_node p99 was at most
+    8.99 ms.
+  - **SIL C3N-F2:** 20 of 20 runs.
+  - **HIL-K at RTF 0.5:** the plumbing run and the 3 acceptance runs passed. In the 20-run block, the ready p99 was
+    40.06 ms and the max 43.37 ms. There were 5 late ticks of 16 000, never 2 in a row. The block matches SIL C3N-F2.
+  - **Margin:** HIL in SITL runs about 2–3 ms closer to 42 ms than the bench. Two of its three late runs show a slow
+    return leg (server → node, about 11 ms against a median of 2.8 ms).
+- **On the real link** the charge is re-derived the same way, from the same bench on the real chain (step 10).
+
 ## 7. The order, from now to a first NMPC flight
 
 **Nothing in this list is approved.** Each step needs a go. Kinds: **D** desk; **PC** offline or SITL on the PC; **B** board bench; **L** lab (the user present, flying or props-off).
@@ -347,6 +368,44 @@
   - **What the node reports per run:** the largest wall-time gap between executor callbacks and between stream
     publications, overall and per phase, with time and phase (`arena.json` `stalls`).
   - **What to check on the vehicle:** that gap, with the vehicle's parameter values.
+
+- **The planned vehicle node: C++ (rclcpp)** (recorded 2026-12-08, go-charge46-hilk section 1; after HIL-K, around the
+  FCCM deadline 2027-01-17, before step 4).
+  - **Why:**
+    - At the vehicle's rates the Python node's main thread is 23 % busy even with the lean callbacks: the tick
+      6.9 ms (13.7 %), the stream 0.93 ms, odometry 0.42 ms. Its ready time sits at a median of about 34 ms, which is what
+      the 46 ms charge pays for.
+    - Every stall of the one Python process blinds the supervisor and stops the stream (the stall margin item above).
+    - The expected ready time in C++ is about 24–25 ms (d_node ≤ 1 ms, RTT about 21 + 1–2 ms, post-processing
+      ≤ 0.3 ms): about 12 ms under today's charge, and room to lower it.
+  - **Scope (moves):**
+    - the callbacks (odometry conversion, local position, mocap, status, failsafe, land);
+    - N2b and its buffers; the staleness limits;
+    - the tick (xref, charge, request); the HIL link client (the text protocol);
+    - the rollout (`px4cl_fast`'s scalar model); plan sequencing and setpoint interpolation;
+    - the 50 Hz stream; the supervisor and the phase state machine;
+    - binary logs in the same columns.
+  - **Scope (stays in Python):** the analysis, the bench and replay tooling, the SITL-only test modes, the PC-side session.
+  - **Acceptance:**
+    - identity against the Python node: requests, x_pred, setpoints and published messages, through a C++ replay
+      harness on the recorded inputs (`-ffp-contract=off`, the same libm, numpy's evaluation order and signed-zero
+      rule as `lean_check.py` found);
+    - then the vehicle-rate bench.
+  - **Estimate:** about 2 500–3 500 lines of C++ and 6–10 working days to identity, plus the board build and a bench
+    session.
+- **Odometry drops at 100 Hz** (recorded 2026-12-08, go-charge46-hilk section 1).
+  - **What was measured:** on the vehicle-rate bench the node's `vehicle_odometry` subscription (best effort,
+    KEEP_LAST 1) received 86–88 % of the messages with the plain node and 90–98 % with the lean callbacks. Messages are
+    overwritten while the main thread is busy, mostly in the 7 ms tick.
+  - **Not only for C++:** a deeper queue (KEEP_LAST 5–10) would remove most of the drops even in Python, at the cost of
+    handling the queued messages after the tick.
+  - **N2b's sensitivity** (descriptive; the lockstep replay of R1 and R2 seed 6 with odometry thinned, against the
+    identity reference):
+    - drops while the node is in its tick (those arriving within 7 ms of a tick's start; 800 of 4 211): the start
+      state changes by at most 0.06 mm, no tick held;
+    - random drops of 2 %: start-state position p99 0.10–0.20 mm, max 0.37 mm; no tick held;
+    - random drops of 8 % and 14 %: position p99 0.18–0.35 mm, max 0.62 mm; but 5–14 ticks are held by the 30 ms
+      odometry staleness limit, which moves the setpoints at those ticks by up to 2.3–6.0 mm.
 
 **Labels throughout:**
 - Steps 1–12 are SIL, HIL in SITL, bench or lab identification.

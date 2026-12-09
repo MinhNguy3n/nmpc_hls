@@ -1,0 +1,7 @@
+# HIL-K acceptance (go-rtt-diagnostic-session 3.3): 3 fresh plumbing runs of the selected configuration
+# (args/c3n_f.args), each on every criterion, timing gates included; any failure -> stop. With the selected
+# board state (C: cpu-sleep-0 disabled). Environment as hilk_plumb.txt; evaluate: analyze_hilk.py plumb --stage hilkacc --tag <tag>
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST
+hilkacc2 c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2
+hilkacc2 c3n_R2_seed6 px4cl R2 6 0.0 8 1 n2b c3n_fl2
+hilkacc2 c3n_R1_seed7 px4cl R1 7 0.0 8 1 n2b c3n_fl2

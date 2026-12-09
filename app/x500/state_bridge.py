@@ -172,3 +172,85 @@ def extrapolate(x, dt: float) -> np.ndarray:
     x[0:3] += x[6:9] * dt
     x[3:6] += x[9:12] * dt
     return x
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# (2026-12-07, go-callbacks-vehicle-bench section 2) the lean odometry path for the node's --lean-callbacks: the same
+# values as odometry_to_state, bit for bit, at a fraction of the cost. The NED<->ENU and FRD<->FLU products are
+# evaluated in plain floats: T and F have one nonzero (+-1) per row and column, so every entry of T @ M, M @ F and
+# T @ v is one exact term plus terms 0.0 * m, whose sum is the same in any order; numpy's product loops start from
+# +0.0, so an all-zero entry is +0.0 (a -0.0 input gives +0.0: the edge-case test checks it), as here. The Euler-angle rates (np.linalg.solve) are computed only when the full state is read (.x).
+
+_TL = [[float(v) for v in row] for row in T]
+_FL = [[float(v) for v in row] for row in F]
+
+
+def _mm3(A, B):
+    return [[0.0 + A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j] for j in range(3)] for i in range(3)]
+
+
+def _mv3(A, v):
+    return [0.0 + A[i][0] * v[0] + A[i][1] * v[1] + A[i][2] * v[2] for i in range(3)]
+
+
+class LeanState:
+    """odometry_lean's result: BridgeState's fields; x (the full 12 states, rates included) on first use; x_lean
+    (the same array with the rates left NaN) for readers that never use them (the supervisor, the stream)."""
+    __slots__ = ("valid", "reason", "t_us", "t_sample_us", "pos", "ang", "vel", "_angvel", "_x", "_xl")
+
+    def __init__(self, valid, reason, t_us, t_sample_us, pos=None, ang=None, vel=None, angvel=None):
+        self.valid, self.reason, self.t_us, self.t_sample_us = valid, reason, t_us, t_sample_us
+        self.pos, self.ang, self.vel, self._angvel = pos, ang, vel, angvel
+        self._x = self._xl = None
+        if not valid:
+            self._x = self._xl = np.full(12, np.nan)
+
+    @property
+    def x(self) -> np.ndarray:
+        if self._x is None:
+            phi, theta, psi_u = self.ang
+            rates = euler_rates(phi, theta, F @ np.asarray(self._angvel, float))   # (as odometry_to_state)
+            self._x = np.concatenate([np.array(self.pos), [phi, theta, psi_u], np.array(self.vel), rates])
+        return self._x
+
+    @property
+    def x9(self) -> tuple:
+        """(p, phi theta psi_u, v) as floats (valid states only)."""
+        return (*self.pos, *self.ang, *self.vel)
+
+    @property
+    def x_lean(self) -> np.ndarray:
+        if self._xl is None:
+            self._xl = np.array([*self.pos, *self.ang, *self.vel, np.nan, np.nan, np.nan])
+        return self._xl
+
+
+def odometry_lean(pose_frame: int, position, q, velocity_frame: int, velocity, angular_velocity,
+                  unwrap: YawUnwrapper | None = None, t_us: int = 0, t_sample_us: int = 0):
+    """odometry_to_state, lean (see above); a body-frame velocity falls back to odometry_to_state."""
+    if pose_frame != POSE_FRAME_NED:
+        return LeanState(False, f"pose_frame {pose_frame} not NED", t_us, t_sample_us)
+    if velocity_frame != VEL_FRAME_NED:
+        return odometry_to_state(pose_frame, position, q, velocity_frame, velocity, angular_velocity, unwrap, t_us,
+                                 t_sample_us)
+    p = [float(v) for v in position]
+    qq = [float(v) for v in q]
+    vv = [float(v) for v in velocity]
+    w = [float(v) for v in angular_velocity]
+    if not all(math.isfinite(v) for v in (*p, *qq, *vv, *w)):
+        return LeanState(False, "non-finite odometry field", t_us, t_sample_us)
+    R = quat_to_rot(qq).tolist()                               # (the same floats as the array odometry_to_state uses)
+    Re = _mm3(_mm3(_TL, R), _FL)                               # T @ R @ F
+    theta = math.asin(max(-1.0, min(1.0, -Re[2][0])))          # euler_zyx
+    phi = math.atan2(Re[2][1], Re[2][2])
+    psi = math.atan2(Re[1][0], Re[0][0])
+    if abs(math.cos(theta)) < COS_THETA_MIN:                   # euler_rates' singular case (its NaN rates)
+        return LeanState(False, "Euler singularity (|cos theta| < 1e-3)", t_us, t_sample_us)
+    psi_u = unwrap(psi) if unwrap is not None else psi
+    return LeanState(True, "", t_us, t_sample_us, tuple(_mv3(_TL, p)), (phi, theta, psi_u), tuple(_mv3(_TL, vv)), w)
+
+
+def setpoint_to_ned_lean(p_enu, v_enu, yaw_enu: float):
+    """setpoint_to_ned in plain floats (the same values, as above): (position, velocity) as lists, yaw."""
+    return (_mv3(_TL, [float(v) for v in p_enu]), _mv3(_TL, [float(v) for v in v_enu]),
+            wrap_pi(math.pi / 2 - yaw_enu))

@@ -109,5 +109,37 @@ class Supervisor:
             return "ok"
         return "hold" if t - self.fail_t < HOLD_S else "land"
 
+    def check_lean(self, t: float, phase: str, x9, valid: bool, mocap_age: float, odom_age: float) -> str:
+        """check() in plain floats (2026-12-07, go-callbacks-vehicle-bench 2): x9 = (p, phi theta psi, v) as floats;
+        the same decisions and margins (the same operations as REF.fence_margin, tilt_deg and safety_margins)."""
+        if phase in ("takeoff", "hover_start", "active", "hold_end"):
+            if not valid:
+                self.fail(t, "stale", "invalid bridge state")
+            elif mocap_age > T_FRESH:
+                self.fail(t, "stale", f"mocap age {mocap_age:.3f} s > {T_FRESH}")
+            elif odom_age > T_ODOM:
+                self.fail(t, "stale", f"odometry age {odom_age:.3f} s > {T_ODOM}")
+        if phase in ("hover_start", "active") and valid:
+            fx, fy, fz = REF.FENCE["x"], REF.FENCE["y"], REF.FENCE["z"]
+            m = float(min([x9[0] - fx[0], fx[1] - x9[0], x9[1] - fy[0], fy[1] - x9[1], x9[2] - fz[0], fz[1] - x9[2]]))
+            tl = tilt_deg(x9[3], x9[4])
+            self.min_fence_margin = min(self.min_fence_margin, m)
+            self.max_tilt_deg = max(self.max_tilt_deg, tl)
+            if m < 0:
+                self.fail(t, "geofence", f"margin {m:.3f} m")
+            sm = {}
+            for face, (ax, sg, xnet) in NETS.items():
+                v_out = max(sg * x9[6 + ax], 0.0)
+                sm[face] = (xnet - R_DRONE) - (sg * x9[ax] + (K_B_Z if ax == 2 else K_B_XY) * v_out + SAFETY_MARGIN)
+            face = min(sm, key=sm.get)
+            self.min_safety_margin = min(self.min_safety_margin, sm[face])
+            if sm[face] <= 0:
+                self.fail(t, "safety", f"predicted stop at the {face} net (margin {sm[face]:.3f} m)")
+            if tl > TILT_ENVELOPE_DEG:
+                self.fail(t, "tilt", f"{tl:.2f} deg > {TILT_ENVELOPE_DEG}")
+        if not self.failed:
+            return "ok"
+        return "hold" if t - self.fail_t < HOLD_S else "land"
+
     def deadline_missed(self, t: float, detail: str) -> None:
         self.fail(t, "deadline", detail)

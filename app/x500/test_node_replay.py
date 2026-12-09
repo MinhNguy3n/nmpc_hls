@@ -30,7 +30,8 @@ def test_node_reproduces_the_stored_reference_on_the_slice(tmp_path):
 def test_identity_check_fails_on_each_kind_of_difference(tmp_path):
     a = dict(np.load(REF))
     assert NR.compare_identity(REF, REF)["pass"]
-    for what in ("req", "x", "stream"):
+    assert NR.compare_identity(REF, REF)["messages_compared"] == 310          # 155 setpoints + 155 offboard modes
+    for what in ("req", "x", "stream", "pub"):
         b = {k: v.copy() for k, v in a.items()}
         if what == "req":
             s = b["req"][7]
@@ -38,12 +39,15 @@ def test_identity_check_fails_on_each_kind_of_difference(tmp_path):
             b["req"][7] = s[:i] + ("1" if s[i] != "1" else "2") + s[i + 1:]
         elif what == "x":
             b["x"][7, 3] *= 1 + 1e-11
-        else:
+        elif what == "stream":
             b["stream"][20, 4] = np.nextafter(b["stream"][20, 4], np.inf)
+        else:                                                  # one published setpoint field, one float32 step
+            b["pub"][40, 5] = float(np.nextafter(np.float32(b["pub"][40, 5]), np.float32(np.inf)))
         np.savez(tmp_path / f"{what}.npz", **b)
         res = NR.compare_identity(REF, tmp_path / f"{what}.npz")
         assert not res["pass"], what
-        key = {"req": "request_identical", "x": "x_ok", "stream": "setpoints_identical"}[what]
+        key = {"req": "request_identical", "x": "x_ok", "stream": "setpoints_identical",
+               "pub": "messages_identical"}[what]
         assert res[key] is False, (what, res)
 
 
@@ -96,7 +100,11 @@ def test_fixed_charge_is_the_same_on_every_tick(tmp_path):
 def test_gc_pause_runs_no_full_collection(tmp_path):
     """HIL-K plumbing 3 (2026-12-06): the full collections at the active phase's start and end held the GIL ~118 and
     ~200 ms on the A53 (the second tripped the stale-mocap check). With --gc-pause-active a whole recorded run
-    (800 ticks, the node leaving active by itself) must log no generation-2 collection."""
+    (800 ticks, the node leaving active by itself) must log no generation-2 collection from the active phase's entry
+    to the run's end (the pause's scope: the active phase and its two changes). (2026-12-07: automatic collections
+    before the active phase, with the collector on, are out of the fix's scope - go-replay-rule-hilk 2.2: reported,
+    the user decides on a freeze after start-up; the lockstep replay shows one in preflight with this node and with
+    83a7cc0's alike, from allocation shifts in the replay tooling.)"""
     inp = HERE / "params/replay/hilw8_R1_seed6.npz"
     r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/node_replay.py"), str(inp), str(tmp_path / "rep"),
                         "--clock", "lockstep", "--gc-log", "--node-args=--gc-pause-active"], capture_output=True,
@@ -105,9 +113,11 @@ def test_gc_pause_runs_no_full_collection(tmp_path):
     g = np.load(tmp_path / "rep/gc_log.npz")["a"]
     s = json.loads((tmp_path / "rep/replay_summary.json").read_text())
     after = s["rss"]["end"]["after_full_collect"]["wall_start"]   # the node's own collection after the run ends
-    run_g = g[g[:, 0] < after]
-    assert len(run_g) > 0 and not np.any(run_g[:, 2] == 2), run_g[run_g[:, 2] == 2]
-    assert s["gc"]["gen2"] == 0 and s["gc"]["collections"] == len(run_g)
+    a0 = next(e["wall"] for e in json.loads((tmp_path / "rep/arena.json").read_text())["events"]
+              if e["event"] == "phase active")
+    run_g = g[(g[:, 0] >= a0) & (g[:, 0] < after)]                # the active phase entry .. the run's end
+    assert len(g) > 0 and not np.any(run_g[:, 2] == 2), run_g[run_g[:, 2] == 2]   # (no collection at all while paused)
+    assert s["gc"]["collections"] == int(np.sum(g[:, 0] < after))
     # go-gc-freeze-hilk-rerun 2: the RSS points and the stall report are written
     assert all(s["rss"][k]["rss_kb"] > 0 for k in ("enter_active", "leave_active", "end"))
     assert s["stalls"]["callback_gap"]["gap_ms"] > 0 and s["stalls"]["stream_gap"]["phase"] in ("active", "hold_end")
@@ -135,3 +145,14 @@ def test_gc_pause_keeps_identity_on_the_slice(tmp_path):
                        timeout=300)
     assert r.returncode == 0, r.stderr[-2000:]
     assert NR.compare_identity(REF, tmp_path / "rep/identity.npz")["pass"]
+
+
+def test_lean_callbacks_keep_identity_on_the_slice(tmp_path):
+    """go-callbacks-vehicle-bench 2: --lean-callbacks reproduces the stored reference (requests, start state,
+    applied setpoints and the published messages field by field)."""
+    r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/node_replay.py"), str(SLICE), str(tmp_path / "rep"),
+                        "--clock", "lockstep", "--node-args=--lean-callbacks"], capture_output=True, text=True,
+                       timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    res = NR.compare_identity(REF, tmp_path / "rep/identity.npz")
+    assert res["pass"] and res["messages_identical"] and res["messages_compared"] == 310, res

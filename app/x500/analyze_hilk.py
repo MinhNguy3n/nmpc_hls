@@ -52,7 +52,8 @@ HEADER = ["# Run with HILK=1 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 REMOTE
           "# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST"]
 
 
-CHARGE_SOLVE_S = 0.037          # go-fixed-charge-hilk 2: the fixed solve part (+ T_HOST_PX4 4 ms = 41 ms per tick)
+CHARGE_SOLVE_S = 0.037          # go-fixed-charge-hilk 2: the fixed solve part (+ T_HOST_PX4 4 ms = 41 ms per tick);
+#                                 go-charge46-hilk 2: 0.042 (46 ms) - set by the CLI's --charge-solve
 LATE_MAX_FRAC = 0.01
 
 
@@ -216,6 +217,15 @@ def rtt_split(p) -> dict | None:
                 r["callback_rate_active_per_wall_s"] = {kinds[int(k)]: float(np.sum(sp[m, 2] == k) / dur)
                                                         for k in np.unique(sp[m, 2])}
                 r["callback_busy_frac_active"] = float((sp[m, 1] - sp[m, 0]).sum() / dur)
+                r["callback_cost_active"] = {kinds[int(k)]: {
+                    "rate_per_wall_s": float(np.sum(sp[m, 2] == k) / dur),
+                    "wall_mean_ms": 1e3 * float(np.mean(sp[m & (sp[:, 2] == k), 1] - sp[m & (sp[:, 2] == k), 0])),
+                    "wall_p99_ms": 1e3 * float(np.percentile(sp[m & (sp[:, 2] == k), 1] - sp[m & (sp[:, 2] == k), 0], 99)),
+                    "wall_share": float(np.sum(sp[m & (sp[:, 2] == k), 1] - sp[m & (sp[:, 2] == k), 0]) / dur),
+                    **({"cpu_mean_ms": 1e3 * float(np.mean(sp[m & (sp[:, 2] == k), 3])),
+                        "cpu_p99_ms": 1e3 * float(np.percentile(sp[m & (sp[:, 2] == k), 3], 99)),
+                        "cpu_share": float(np.sum(sp[m & (sp[:, 2] == k), 3]) / dur)} if sp.shape[1] > 3 else {})}
+                    for k in np.unique(sp[m, 2])}
     r["diag_config"] = info(p).get("diag_config")
     return r
 
@@ -231,15 +241,18 @@ def rss_stalls(p) -> dict:
     return {"rss": a.get("rss"), "stalls": out}
 
 
-def c3nf() -> dict:
-    """SIL C3N-F: stop checks and the descriptive comparison with N1 C3N (41 vs 30.4 ms charge)."""
+def c3nf(stage: str = "c3nf") -> dict:
+    """SIL C3N-F (stage c3nf, 41 ms) or C3N-F2 (stage c3nf2, 46 ms; go-charge46-hilk 3.2): stop checks and the
+    descriptive comparison with N1 C3N (30.4 ms) and, for c3nf2, with C3N-F (41 ms)."""
     PC.use_point(AH0.POINT)
     A5.validated_params = AH0.h0_params
-    cf = {(r, s): A5.A3.latest(f"c3nf_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
+    cf = {(r, s): A5.A3.latest(f"{stage}_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
     n1 = {(r, s): A5.A3.latest(f"n1_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
+    f1 = {(r, s): A5.A3.latest(f"c3nf_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS} if stage != "c3nf" else {}
     present = [k for k, v in cf.items() if v]
     infos = {k: info(cf[k]) for k in present}
-    out = {"label": "SIL C3N-F: C3N, node on the PC (float solver), fixed 41 ms charge; n = 10 per reference",
+    chg = sorted({v.get("charge_fixed") for v in infos.values()}, key=str)
+    out = {"label": f"SIL {stage}: C3N, node on the PC (float solver), fixed charge {chg} s + 4 ms; n = 10 per reference",
            "runs_present": len(present), "runs_expected": 20,
            "complete": all(v["result"]["outcome"] == "complete" for v in infos.values()),
            "missed": {f"{k[0]}_seed{k[1]}": v["nmpc"]["missed_deadlines"] for k, v in infos.items()
@@ -250,16 +263,21 @@ def c3nf() -> dict:
     out["stops_ok"] = (len(present) == 20 and out["complete"] and not out["missed"] and not out["n2b_not_every_tick"])
     R = {("cf", *k): AC.safe_analyze(cf[k]) for k in present}
     R.update({("n1", *k): AC.safe_analyze(v) for k, v in n1.items() if v})
+    R.update({("f1", *k): AC.safe_analyze(v) for k, v in f1.items() if v})
     if out["stops_ok"]:
-        d = {r: [R[("cf", r, s)]["rmse_3d_m"] - R[("n1", r, s)]["rmse_3d_m"] for s in SEEDS] for r in REF.NAMES}
-        out["C3NF_minus_N1_C3N"] = {"median_diff_m": {r: float(np.median(x)) for r, x in d.items()}, "diffs_m": d,
-                                    "positive_pairs": {r: int(np.sum(np.array(x) > 0)) for r, x in d.items()}}
+        for other, key in (("n1", "minus_N1_C3N"), ("f1", "minus_C3NF_41ms")):
+            if not all((other, r, s) in R for r in REF.NAMES for s in SEEDS):
+                continue
+            d = {r: [R[("cf", r, s)]["rmse_3d_m"] - R[(other, r, s)]["rmse_3d_m"] for s in SEEDS] for r in REF.NAMES}
+            out[("C3NF" if stage == "c3nf" else stage.upper()) + "_" + key] = {
+                "median_diff_m": {r: float(np.median(x)) for r, x in d.items()}, "diffs_m": d,
+                "positive_pairs": {r: int(np.sum(np.array(x) > 0)) for r, x in d.items()}}
     out["per_arm"] = {f"{arm}_{r}": {"rmse_3d_median_m": float(np.median([R[(arm, r, s)]["rmse_3d_m"] for s in SEEDS
                                                                        if (arm, r, s) in R])),
                                      "min_tilt_margin_deg": float(min(10 - R[(arm, r, s)]["max_tilt_deg"] for s in SEEDS
                                                                      if (arm, r, s) in R))}
-                      for arm in ("cf", "n1") for r in REF.NAMES if any((arm, r, s) in R for s in SEEDS)}
-    (LOGS / "c3nf_eval.json").write_text(json.dumps(out, indent=1, default=float))
+                      for arm in ("cf", "n1", "f1") for r in REF.NAMES if any((arm, r, s) in R for s in SEEDS)}
+    (LOGS / f"{stage}_eval.json").write_text(json.dumps(out, indent=1, default=float))
     return out
 
 
@@ -371,12 +389,12 @@ def plumb(stage: str = "hilk", tag: str = "c3n_R1_seed6") -> dict:
     return r
 
 
-def evaluate() -> dict:
+def evaluate(stage: str = "hilk", sil: str = "c3nf") -> dict:
     PC.use_point(AH0.POINT)
     A5.validated_params = AH0.h0_params
-    hk = {(r, s): A5.A3.latest(f"hilk_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
+    hk = {(r, s): A5.A3.latest(f"{stage}_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
     hw = {(r, s): A5.A3.latest(f"hilw8_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
-    cf = {(r, s): A5.A3.latest(f"c3nf_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
+    cf = {(r, s): A5.A3.latest(f"{sil}_c3n_{r}_seed{s}_*") for r in REF.NAMES for s in SEEDS}
     R = {("hilk", *k): AC.safe_analyze(v) for k, v in hk.items() if v and (v / "arena.json").exists()}
     R.update({("hilw8", *k): AC.safe_analyze(v) for k, v in hw.items() if v})
     R.update({("c3nf", *k): AC.safe_analyze(v) for k, v in cf.items() if v})
@@ -397,7 +415,7 @@ def evaluate() -> dict:
     if len(present) == 20:
         d, meds = paired("hilw8")                        # descriptive: HIL C3N at 30.4 ms
         out["HILK_vs_HIL_C3N_different_charge"] = {"median_diff_m": meds, "diffs_m": d,
-                                                   "label": "different charge (41 vs 30.4 ms)"}
+                                                   "label": f"different charge ({1e3 * CHARGE_SOLVE_S + 4:.0f} vs 30.4 ms)"}
     out["late_rtf1"] = late_rtf1([hk[k] for k in present])
     out["min_tilt_margin_deg"] = {r: float(min(10 - R[("hilk", r, s)]["max_tilt_deg"] for s in SEEDS
                                                if ("hilk", r, s) in R)) for r in REF.NAMES
@@ -448,20 +466,31 @@ def evaluate() -> dict:
                              "max_tilt_deg": v["max_tilt_deg"], "tilt_margin_deg": 10 - v["max_tilt_deg"]})
             rep[f"{arm}_{r}"] = rows
     out["report"] = rep
-    (LOGS / "hilk_eval.json").write_text(json.dumps(out, indent=1, default=float))
+    out["stages"] = {"hilk": stage, "sil": sil, "charge_solve_s": CHARGE_SOLVE_S}
+    (LOGS / ("hilk_eval.json" if stage == "hilk" else f"{stage}_eval.json")).write_text(
+        json.dumps(out, indent=1, default=float))
     return out
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("spec", "plumb", "evaluate"))
-    ap.add_argument("--stage", default="hilk", help="plumb: the run's stage (hilk, hilkA/B/C, hilkacc)")
+    ap.add_argument("what", choices=("spec", "plumb", "evaluate", "c3nf"))
+    ap.add_argument("--stage", default=None, help="plumb: the run's stage (hilk, hilkA/B/C, hilkacc, hilkL2, hilkacc2); "
+                    "evaluate: the block's stage (hilk, hilk2); c3nf: the SIL stage (c3nf, c3nf2)")
     ap.add_argument("--tag", default="c3n_R1_seed6", help="plumb: the run's tag")
+    ap.add_argument("--sil-stage", default="c3nf", help="evaluate: the SIL comparator's stage (c3nf, c3nf2)")
+    ap.add_argument("--charge-solve", type=float, default=0.037,
+                    help="s: the fixed solve charge the timing gates use (0.037; 0.042 since go-charge46-hilk)")
     a = ap.parse_args(argv)
+    global CHARGE_SOLVE_S
+    CHARGE_SOLVE_S = a.charge_solve
     if a.what == "spec":
         spec()
         return 0
-    res = plumb(a.stage, a.tag) if a.what == "plumb" else evaluate()
+    if a.what == "c3nf":
+        res = c3nf(a.stage or "c3nf")
+    else:
+        res = plumb(a.stage or "hilk", a.tag) if a.what == "plumb" else evaluate(a.stage or "hilk", a.sil_stage)
     print(json.dumps({k: v for k, v in res.items() if k != "report"}, indent=1, default=float)[:8000])
     return 0 if a.what != "plumb" or res.get("pass") else 1
 

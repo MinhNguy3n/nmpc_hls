@@ -304,7 +304,9 @@ def run(a) -> int:
 
     class Arena(Node):
         def __init__(self):
-            super().__init__("x500_arena", parameter_overrides=[Parameter("use_sim_time", value=True)])
+            # (2026-12-07, go-callbacks-vehicle-bench 3) --system-time: the vehicle's time source (no /clock); the
+            # bench re-stamps PX4's timestamps to this clock
+            super().__init__("x500_arena", parameter_overrides=[Parameter("use_sim_time", value=not a.system_time)])
             self.gap_last, self.gap = {}, {"callback": {}, "stream": {}}   # the stall report (see _gap_mark)
             self.idle0 = (time.monotonic(), cpuidle_usage())   # (2026-12-07) the run's cpuidle entries (diag_config)
             self.__dict__.setdefault("cb_spans", [])     # (2026-12-07) main-thread callbacks: (start, end, kind);
@@ -331,6 +333,14 @@ def run(a) -> int:
             self.pub_cut = self.create_publisher(Float64MultiArray, "/x500/mocap_cut", 10)
             self.VC, self.OCM, self.TS = VehicleCommand, OffboardControlMode, TrajectorySetpoint
             self.unwrap = B.YawUnwrapper()
+            if a.lean_callbacks and a.system_time:     # (2026-12-07) on system time ROS time is CLOCK_REALTIME: read
+                self.now = lambda: time.time_ns() * 1e-9    # it directly (rclpy's Clock.now() costs ~10x more per call)
+            if a.lean_callbacks:                         # (2026-12-07, go-callbacks-vehicle-bench 2) one message each,
+                self._ocm, self._ts = self.OCM(), self.TS()     # reused: publish() serializes at the call
+                self._ocm.position = True
+                self._ts.jerk = np.full(3, np.nan, np.float32)
+                self._ts.yawspeed = float("nan")
+                self._nan3 = np.full(3, np.nan, np.float32)
             self.state = None              # latest BridgeState
             self.t_odom_recv = None
             self.mocap_capture = None
@@ -361,6 +371,7 @@ def run(a) -> int:
             self.cut_sent = False
             self.logs = {k: [] for k in ("odom", "gt", "stream", "ticks", "status", "fs", "solves",
                                          "tickx", "lpos", "timesync", "uplink", "mocap", "stages")}  # last six: 12-06
+            self.odom_raw = self.logs["odom_raw"] = [] if a.lean_callbacks else None
             self.tick_logs = not a.no_tick_logs          # (2026-12-06) per-tick solves/ticks/tickx rows
             if a.mode == "b1":
                 self.logs["accff"] = []
@@ -448,11 +459,11 @@ def run(a) -> int:
             kinds.append(f"sub {topic}")
 
             def w(msg):
-                t0 = self._cb_mark()
+                t0, c0 = self._cb_mark(), time.thread_time()
                 try:
                     return cb(msg)
                 finally:
-                    self.cb_spans.append((t0, time.monotonic(), kid))
+                    self.cb_spans.append((t0, time.monotonic(), kid, time.thread_time() - c0))
             return super().create_subscription(cls, topic, w, qos, **kw)
 
         def create_timer(self, period, cb, **kw):
@@ -461,11 +472,11 @@ def run(a) -> int:
             kinds.append(f"timer {1e3 * float(period):g} ms ({getattr(cb, '__name__', '?')})")
 
             def w():
-                t0 = self._cb_mark()
+                t0, c0 = self._cb_mark(), time.thread_time()
                 try:
                     return cb()
                 finally:
-                    self.cb_spans.append((t0, time.monotonic(), kid))
+                    self.cb_spans.append((t0, time.monotonic(), kid, time.thread_time() - c0))
             return super().create_timer(period, w, **kw)
 
         def now(self) -> float:
@@ -488,6 +499,8 @@ def run(a) -> int:
                     self._lpos(m, rel)
 
         def _odom(self, m, t_avail):
+            if a.lean_callbacks:
+                return self._odom_lean(m, t_avail)
             s = B.odometry_to_state(int(m.pose_frame), m.position, m.q, int(m.velocity_frame), m.velocity,
                                     m.angular_velocity, self.unwrap, int(m.timestamp), int(m.timestamp_sample))
             self.state, self.t_odom_recv = s, t_avail
@@ -501,6 +514,34 @@ def run(a) -> int:
                         self.phist = self.phist[-100:]
             self.logs["odom"].append([self.t_odom_recv, time.monotonic(), m.timestamp * 1e-6, m.timestamp_sample * 1e-6,
                                       float(s.valid), *s.x])
+
+        def _odom_lean(self, m, t_avail):
+            """(2026-12-07, go-callbacks-vehicle-bench 2) _odom with state_bridge.odometry_lean (the same values; the
+            Euler rates only when the full state is read) and the raw fields logged, converted to the odom log by the
+            original function after the run."""
+            ts, tss = int(m.timestamp), int(m.timestamp_sample)
+            pf, vf = int(m.pose_frame), int(m.velocity_frame)
+            s = B.odometry_lean(pf, m.position, m.q, vf, m.velocity, m.angular_velocity, self.unwrap, ts, tss)
+            self.state, self.t_odom_recv = s, t_avail
+            if cl and s.valid:
+                if isinstance(s, B.LeanState):              # (tuples: their readers make arrays of the same values)
+                    self.vhist.append((tss * 1e-6, s.vel))
+                    if len(self.vhist) > 40:
+                        del self.vhist[0]
+                    if a.state_est == "n2b":
+                        self.phist.append((tss * 1e-6, s.pos, s.vel))
+                        if len(self.phist) > 100:
+                            del self.phist[0]
+                else:                                       # (body-frame velocity: the original's arrays)
+                    self.vhist.append((s.t_sample_us * 1e-6, s.x[6:9].copy()))
+                    if len(self.vhist) > 40:
+                        del self.vhist[0]
+                    if a.state_est == "n2b":
+                        self.phist.append((s.t_sample_us * 1e-6, s.x[0:3].copy(), s.x[6:9].copy()))
+                        if len(self.phist) > 100:
+                            del self.phist[0]
+            self.logs["odom_raw"].append((t_avail, time.monotonic(), ts, tss, pf, vf, m.position, m.q, m.velocity,
+                                          m.angular_velocity))
 
         def on_lpos(self, m):
             """N1 --state-est n2b: PX4's own acceleration estimate (NED -> ENU), stamped with its sample time."""
@@ -614,6 +655,8 @@ def run(a) -> int:
             self.pub_cmd.publish(I.vehicle_command(self.VC, c, ts, p1, p2))
 
         def send(self, p_enu, v_enu, yaw_enu, source, a_enu=None):
+            if a.lean_callbacks and self.q_up is None:
+                return self._send_lean(p_enu, v_enu, yaw_enu, source, a_enu)
             self._gap_mark("stream")
             p, v, y = B.setpoint_to_ned(p_enu, v_enu if v_enu is not None else [0, 0, 0], yaw_enu)
             ts = self.state.t_us if self.state is not None else 0
@@ -634,6 +677,28 @@ def run(a) -> int:
             else:
                 self.pub_ocm.publish(o)
                 self.pub_sp.publish(s)
+            if a_enu is not None:
+                self.logs["accff"].append([self.now(), *a_enu, *s.acceleration])
+            vv = list(v_enu) if v_enu is not None else NAN3
+            self.last_sp = (np.asarray(p_enu, float).copy(), np.asarray(v_enu if v_enu is not None else [0, 0, 0], float))
+            self.logs["stream"].append([self.now(), time.monotonic(), PHASES.index(self.phase), source, *p_enu, *vv,
+                                        yaw_enu])
+
+        def _send_lean(self, p_enu, v_enu, yaw_enu, source, a_enu=None):
+            """(2026-12-07, go-callbacks-vehicle-bench 2) send() with the two messages reused and the NED conversion
+            in plain floats (state_bridge.setpoint_to_ned_lean): the same published fields, the same logs."""
+            self._gap_mark("stream")
+            p, v, y = B.setpoint_to_ned_lean(p_enu, v_enu if v_enu is not None else (0.0, 0.0, 0.0), yaw_enu)
+            ts = self.state.t_us if self.state is not None else 0
+            o, s = self._ocm, self._ts
+            o.timestamp = ts
+            s.timestamp = ts
+            s.position = np.array(p, np.float32)
+            s.velocity = np.array(v, np.float32) if v_enu is not None else self._nan3
+            s.acceleration = [float(x) for x in B.T @ np.asarray(a_enu, float)] if a_enu is not None else self._nan3
+            s.yaw = float(y)
+            self.pub_ocm.publish(o)
+            self.pub_sp.publish(s)
             if a_enu is not None:
                 self.logs["accff"].append([self.now(), *a_enu, *s.acceleration])
             vv = list(v_enu) if v_enu is not None else NAN3
@@ -783,6 +848,8 @@ def run(a) -> int:
                 diag = PLM.diagnostics(useq, states)
                 w1, s1 = time.monotonic(), self.now()
                 plan = PLM.Plan(job["k"], job["t_apply"], states, useq, J)
+                if a.lean_callbacks and cl:
+                    PC.lean_tables(plan)                         # (the stream's setpoint tables, made here)
                 with self.lock:
                     self.plans[job["k"]] = (plan, s1)
                     self.inflight.discard(job["k"])
@@ -841,7 +908,8 @@ def run(a) -> int:
                     return "missed"
             if not ok:
                 return None
-            return self.plans[ok[-1]][0].setpoint(now)
+            pl = self.plans[ok[-1]][0]
+            return PC.setpoint_lean(pl, now) if getattr(pl, "lean", None) is not None else pl.setpoint(now)
 
         def nmpc_setpoint(self, now):
             if self.hil:
@@ -867,7 +935,8 @@ def run(a) -> int:
             st = self.status
             if self.phase == "done":
                 return
-            x = self.state.x if self.state is not None else None
+            x = (self.state.x_lean if a.lean_callbacks and isinstance(self.state, B.LeanState) else self.state.x) \
+                if self.state is not None else None
             valid = self.state is not None and self.state.valid
             mocap_age = (now - self.mocap_capture) if self.mocap_capture is not None else math.inf
             odom_age = (now - self.t_odom_recv) if self.t_odom_recv is not None else math.inf
@@ -895,7 +964,11 @@ def run(a) -> int:
                     self.finish("failed", f"preflight: no valid state / status / fresh mocap after 240 s wall "
                                 f"(valid {valid}, status {st is not None}, mocap age {mocap_age:.3f})")
                 return
-            action = self.sup.check(now, self.phase, x, valid, mocap_age, odom_age)
+            if a.lean_callbacks and isinstance(self.state, B.LeanState):
+                action = self.sup.check_lean(now, self.phase, self.state.x9 if valid else None, valid, mocap_age,
+                                             odom_age)
+            else:
+                action = self.sup.check(now, self.phase, x, valid, mocap_age, odom_age)
             if self.phase in ("takeoff", "hover_start", "active", "hold_end") and st is not None and \
                     st.arming_state != I.ARMING_STATE_ARMED:
                 self.sup.fail(now, "disarmed", f"disarmed by PX4 in {self.phase}")
@@ -983,7 +1056,8 @@ def run(a) -> int:
                     else:
                         p, v, yw = sp
                         if not np.isfinite(yw):                    # S5b: the reference's yaw, passed through
-                            yw = REF.ref_at(a.ref, now - self.active_t0, a.yaw_mode).yaw
+                            yw = (REF.ref_yaw(a.ref, now - self.active_t0, a.yaw_mode) if a.lean_callbacks
+                                  else REF.ref_at(a.ref, now - self.active_t0, a.yaw_mode).yaw)
                         self.send(p, v, yw, 1)
                     return
             if self.phase == "hold_end":
@@ -1019,9 +1093,14 @@ def run(a) -> int:
         if nmpc:
             node.jobs.put(None)
             node.solver.close()
+        if node.odom_raw is not None:                     # (--lean-callbacks) the odom log, by the original function
+            uw = B.YawUnwrapper()
+            for (t_av, mono, ts, tss, pf, vf, po, qq, ve, av) in node.logs.pop("odom_raw"):
+                s_ = B.odometry_to_state(pf, po, qq, vf, ve, av, uw, ts, tss)
+                node.logs["odom"].append([t_av, mono, ts * 1e-6, tss * 1e-6, float(s_.valid), *s_.x])
         for k, v in node.logs.items():
             np.savez_compressed(out / f"{k}.npz", a=np.array(v, float))
-        np.savez_compressed(out / "cbspans.npz", a=np.array(node.cb_spans, float).reshape(-1, 3),
+        np.savez_compressed(out / "cbspans.npz", a=np.array(node.cb_spans, float).reshape(-1, 4),
                             kinds=np.array(node.cb_kinds))
         tl = np.array(node.logs["ticks"], float) if node.logs["ticks"] else np.zeros((0, 17))
         label = run_label(a.gt_topic, a.px4cl_point if cl else None)
@@ -1062,6 +1141,8 @@ def run(a) -> int:
                 "gt_off": bool(a.gt_off), "clock_topic": a.clock_topic or "/clock",
                 "diag_config": {"label": "go-rtt-diagnostic-session 3.3: the run's timing configuration",
                                 "switch_interval_s": sys.getswitchinterval(),
+                                "time_source": "system" if a.system_time else "sim (/clock)",
+                                "lean_callbacks": bool(a.lean_callbacks),
                                 "cpuidle_disabled": cpuidle_state(),
                                 "cpuidle_usage_delta": idle_delta(node.idle0),
                                 "server_stamps": bool(node.hil and any(np.isfinite(r[12]) for r in node.logs["stages"]
@@ -1093,7 +1174,8 @@ def run(a) -> int:
                     "lpos": "t_avail t_px4 t_px4_sample", "timesync": "t_sim t_px4 remote observed_offset "
                     "estimated_offset rtt (s)", "uplink": "t_release(PX4 receive) t_setpoint_stamp",
                     "mocap": "t_recv_sim t_recv_wall_monotonic t_capture",
-                    "cbspans": "wall_start wall_end kind (main-thread callbacks; kinds in cbspans.npz 'kinds')",
+                    "cbspans": "wall_start wall_end kind cpu_s (main-thread callbacks; kinds in cbspans.npz 'kinds'; "
+                               "cpu_s = the callback's thread CPU time, since 2026-12-07)",
                     "stages": "k m_tick0 n2b_s m_tick1 m_job0 m_sent m_reply m_ready rtt_s t_compute_s t_hw_s m_call "
                               "t_srv_recv t_srv_send (the last two: the server's stamps, NaN without them) "
                               "(monotonic s; HIL: request built from m_call, sent at m_sent (by the tick since "
@@ -1164,6 +1246,11 @@ def main(argv=None) -> int:
     ap.add_argument("--ref-start", action="store_true",
                     help="(c) C3/C4, px4cl mode: u_curr of the first solve = the reference's start velocity (default: 0)")
     ap.add_argument("--remote", default=None, help="HIL (px4cl mode): HOST:PORT of px4cl_server.py on the KV260")
+    ap.add_argument("--lean-callbacks", action="store_true",
+                    help="(go-callbacks-vehicle-bench 2) cheaper odometry and stream callbacks, the same outputs: "
+                         "lean odometry conversion, reused setpoint messages, plain-float NED conversion")
+    ap.add_argument("--system-time", action="store_true",
+                    help="use_sim_time off: the node runs on system time, as on the vehicle (the vehicle-rate bench)")
     ap.add_argument("--remote-model", default=None,
                     help="HIL: refuse to run unless the server reports this model= (e.g. px4cl_x500_est_h0_W8_axis)")
     ap.add_argument("--remote-deadline", type=float, default=0.05, help="HIL: s (wall) per solve; later = miss")

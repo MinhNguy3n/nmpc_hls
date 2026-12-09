@@ -1,0 +1,28 @@
+# go-charge46-hilk (2026-12-08): the option-2 node (--lean-callbacks) with the 42 + 4 = 46 ms charge (args/c3n_fl2.args). SIL C3N-F2 (3.2); evaluate: analyze_hilk.py c3nf --stage c3nf2
+# SIL C3N-F (go-fixed-charge-hilk 3.2): C3N (W8, --ref-start, --state-est n2b), node on the PC with the float
+# solver, the fixed 41 ms charge, stress off; R1, R2 x seeds 6-15, interleaved by seed. The comparator of
+# HIL-K at the same charge. Stop checks: 20 runs present and complete, 0 missed, N2b on every tick.
+# Charge (go-fixed-charge-hilk section 2): fixed, 37 ms solve part + T_HOST_PX4 4 ms = 41 ms on every tick
+# (args/c3n_f.args: --charge-fixed 0.037 --gc-pause-active; the GC pause changes timing only).
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 (no REMOTE: the node's own float solver).
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+c3nf2 c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed6 px4cl R2 6 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed7 px4cl R2 7 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed7 px4cl R1 7 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed8 px4cl R1 8 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed8 px4cl R2 8 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed9 px4cl R2 9 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed9 px4cl R1 9 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed10 px4cl R1 10 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed10 px4cl R2 10 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed11 px4cl R2 11 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed11 px4cl R1 11 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed12 px4cl R1 12 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed12 px4cl R2 12 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed13 px4cl R2 13 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed13 px4cl R1 13 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed14 px4cl R1 14 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed14 px4cl R2 14 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R2_seed15 px4cl R2 15 0.0 8 1 n2b c3n_fl2
+c3nf2 c3n_R1_seed15 px4cl R1 15 0.0 8 1 n2b c3n_fl2
