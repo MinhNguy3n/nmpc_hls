@@ -33,6 +33,8 @@ ARGS=(--rm --pull never --name "$NAME" --memory="$MEM" --memory-swap="$MEM"
       -v "$PX4_HOST_DIR":/home/ubuntu/px4
       -v "$HOME/nmpc_sim/logs":/home/ubuntu/logs
       -v "$REPO":/home/ubuntu/nmpc_hls:ro)
+# go-cpp-node 2.3: the C++ node's builds (NODE_IMPL=cpp), read-only
+[ -d "$HOME/nmpc_sim/x500_cpp" ] && ARGS+=(-v "$HOME/nmpc_sim/x500_cpp":/home/ubuntu/x500_cpp:ro)
 if [ "${GUI:-0}" = 1 ]; then
   : "${DISPLAY:?GUI=1 needs DISPLAY}"
   xhost +SI:localuser:"$(id -un)" >/dev/null
@@ -68,6 +70,7 @@ arena)
     -e DURATION="${DURATION:-60}" -e STALL_AT="${STALL_AT:-0}" -e STALL_S="${STALL_S:-1.0}" -e TAG="${TAG:-}" \
     -e LEAD="${LEAD:-0.0}" -e STAGE="${STAGE:-s2}" -e WEIGHTS="${WEIGHTS:-1}" -e MODEL="${MODEL:-x500_sniff_mocap}" \
     -e PX4CL_POINT="${PX4CL_POINT:-mockup_s5a}" -e REMOTE="${REMOTE:-}" -e REMOTE_MODEL="${REMOTE_MODEL:-}" -e NODE_ARGS="${NODE_ARGS:-}" -e HILK="${HILK:-0}" -e HILK_CHECK="${HILK_CHECK:-0}" -e GT_OFF="${GT_OFF:-0}" -e CLOCK_RELAY="${CLOCK_RELAY:-0}" -e REF_START="${REF_START:-0}" -e STATE_EST="${STATE_EST:-node}" \
+    -e NODE_IMPL="${NODE_IMPL:-python}" -e CPP_SOLVER="${CPP_SOLVER:-}" \
     "$IMAGE" bash /home/ubuntu/nmpc_hls/app/x500/sitl/arena_session.sh
   ;;
 stock-check)

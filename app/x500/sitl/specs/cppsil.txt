@@ -1,0 +1,12 @@
+# go-cpp-node 2.3 (2026-12-09): the SIL smoke of the C++ vehicle node (x500_node), C3N-F2 configuration: W8 at the
+# x500_est_h0 point, --ref-start, --state-est n2b, the 46 ms charge (args/c3n_fl2.args: --charge-fixed 0.042; the
+# --gc-pause-active and --lean-callbacks flags are accepted and change nothing in the C++ node). The node talks only
+# through the link protocol: a PC-side server (px4cl_server.py --backend cmodel, the C model serve binary the Python
+# SIL node runs in-process; sitl/cmodel_server_check.py) on 127.0.0.1:5760. R1 and R2 seed 6, not a block.
+# Pass: both complete, 0 missed, N2b on every tick; analyze tools run on the logs; stage table and stall report given.
+# Descriptive: the paired difference against SIL C3N-F2 of the same seeds (c3nf2_c3n_R{1,2}_seed6_*).
+# Run with NODE_IMPL=cpp CPP_SOLVER=8 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 (no REMOTE: the session sets it),
+# one at a time in a capped unit; ask through the user first (the Versal session's cosims).
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+cppsil c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2
+cppsil c3n_R2_seed6 px4cl R2 6 0.0 8 1 n2b c3n_fl2

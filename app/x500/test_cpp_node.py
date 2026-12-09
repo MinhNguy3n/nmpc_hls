@@ -1,0 +1,95 @@
+"""The C++ vehicle node (app/x500/cpp; go-cpp-node 2.2): its unit tests, the link client, identity with the Python node
+on the slice (also against the committed identity reference) and on two perturbed slices, and the run-directory
+adapter. Skipped when the binaries are not built: build with
+    cmake -S app/x500/cpp -B ~/nmpc_sim/x500_cpp/build_native && make -C ~/nmpc_sim/x500_cpp/build_native
+or point X500_CPP_BUILD at a build directory."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "sitl"))
+BUILD = Path(os.environ.get("X500_CPP_BUILD", Path.home() / "nmpc_sim/x500_cpp/build_native"))
+REPLAY = BUILD / "x500_replay"
+SLICE = HERE / "params/replay/slice_R1_seed6_60.npz"
+REF = HERE / "params/replay/slice_R1_seed6_60_identity_ref.npz"
+FLY = "--charge-fixed 0.042 --gc-pause-active --lean-callbacks"
+
+pytestmark = pytest.mark.skipif(not REPLAY.exists(), reason=f"C++ node not built ({BUILD})")
+
+
+def tape_and_compare(out: Path, *extra, ref: Path | None = None) -> dict:
+    r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/cpp_tape.py"), "replay", str(SLICE), str(out), *extra],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    r = subprocess.run([str(REPLAY), str(out / "tape.bin"), str(out / "cpp")], capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode == 0, r.stderr[-2000:] + r.stdout[-500:]
+    import cpp_identity
+    return cpp_identity.compare(out, ref)
+
+
+def test_core_unit_tests_and_vectors(tmp_path):
+    v = tmp_path / "v.bin"
+    subprocess.run([sys.executable, "-s", str(HERE / "sitl/cpp_vectors.py"), str(v)], check=True, capture_output=True)
+    r = subprocess.run([str(BUILD / "x500_core_tests"), str(v)], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and "0 failed" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+def test_link_client():
+    r = subprocess.run([str(BUILD / "x500_link_test")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "0 failed" in r.stdout, r.stdout + r.stderr
+
+
+def test_identity_on_the_slice_against_python_and_the_reference(tmp_path):
+    res = tape_and_compare(tmp_path / "d", ref=REF)
+    assert res["pass"], {k: v for k, v in res.items() if isinstance(v, dict) and not v.get("pass")}
+    assert res["requests"]["n"] == 60 and res["messages"]["n"] == 310 and res["vs_reference"]["pass"]
+
+
+def test_identity_on_perturbed_slices(tmp_path):
+    """The off-nominal paths: 3 withheld replies (HIL misses, the deadline stop), an ax/ay gap (the N2b fallback)."""
+    res = tape_and_compare(tmp_path / "t", "--timeout-ks", "20,21,22", f"--node-args={FLY}")
+    assert res["pass"], res
+    s = json.loads((tmp_path / "t/cpp/node_summary.json").read_text())
+    assert s["hil_counts"]["max_consecutive_missed"] == 3 and s["supervisor"]["counts"]["deadline"] == 1
+    res = tape_and_compare(tmp_path / "g", "--gap", "lpos:0.3:0.5", f"--node-args={FLY}")
+    assert res["pass"], res
+    s = json.loads((tmp_path / "g/cpp/node_summary.json").read_text())
+    assert s["state_est_ticks"]["fallback"] > 0
+
+
+def test_identity_check_fails_on_a_changed_request(tmp_path):
+    out = tmp_path / "d"
+    assert tape_and_compare(out)["pass"]
+    p = out / "cpp/requests.txt"
+    lines = p.read_text().splitlines(keepends=True)
+    k, txt = lines[5].split(" ", 1)
+    lines[5] = f"{k} {txt.replace(' ', '  ', 1)}"
+    p.write_text("".join(lines))
+    import cpp_identity
+    assert not cpp_identity.compare(out)["requests"]["pass"]
+
+
+def test_adapter_builds_the_python_layout(tmp_path):
+    out = tmp_path / "d"
+    assert tape_and_compare(out, f"--node-args={FLY}")["pass"]
+    import cpp_arena
+    info = cpp_arena.convert(out / "cpp")
+    for name in ("stream", "ticks", "solves", "stages", "hil", "odom"):
+        a = np.load(out / "cpp" / f"{name}.npz")["a"]
+        b = np.load(out / "py" / f"{name}.npz")["a"]
+        assert a.shape == b.shape, name
+    # the odometry log made by the adapter equals the Python node's (it converts the same raw fields)
+    a, b = np.load(out / "cpp/odom.npz")["a"], np.load(out / "py/odom.npz")["a"]
+    assert np.array_equal(np.delete(a, 1, axis=1), np.delete(b, 1, axis=1), equal_nan=True)
+    assert info["state_est_ticks"] == {"n2b": 60, "fallback": 0} and info["nmpc"]["ticks"] == 60
+    assert info["stalls"]["gc_full"]["n"] == 0 and json.loads((out / "cpp/arena.json").read_text())["node"] == \
+        "x500_cpp_node"

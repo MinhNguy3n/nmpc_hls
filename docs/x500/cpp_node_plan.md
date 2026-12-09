@@ -1,0 +1,365 @@
+# X500 vehicle node in C++ (rclcpp): plan, design and identity record
+
+**Label:** plan and desk/PC work. Every result comes from the replay harness (recorded inputs), or later from SIL. None of it is a flight claim.
+
+**Go:** `.copilot/chats/2026-12-09-claude-to-claude-x500-go-cpp-node.md`.
+
+**Scope:**
+- one configuration, the one that flies: C3N-F2;
+- built and checked on the PC up to identity with the Python node (`app/x500/sitl/arena_node.py`) and a SIL smoke run;
+- the board build, the vehicle-rate bench and HIL-K with this node come in the next go.
+
+## 1. What is ported, what is not
+**The configuration:**
+- `--mode px4cl`, W8 at the server (`--remote HOST:PORT --remote-model px4cl_x500_est_h0_W8_axis`);
+- the model point `x500_est_h0`;
+- `--ref R1|R2 --yaw-mode tangent --ref-start --state-est n2b`;
+- staleness limits 30 ms (odometry), 80 ms (ax/ay), 3 ticks;
+- `--charge-fixed 0.042` (a parameter);
+- HIL miss limits as now (3 consecutive, 1 %);
+- `--remote-deadline 0.05`;
+- `--stream-lead 0`.
+
+**The lean callbacks** are the semantics ported: the Python lean path is identical in output to the original (`lean_check.py`, `test_node_replay.py`).
+
+**Two clocks, chosen by a parameter:**
+- `--system-time`: the vehicle and the bench;
+- `/clock` sim time: SITL and HIL-K.
+
+**Ported unchanged in behaviour:**
+- the callbacks;
+- the 20 Hz tick;
+- the solve hand-off;
+- the HIL miss and hold logic (`hil_setpoint`);
+- the 50 Hz stream with the whole phase machine (preflight with its mode and arm commands, takeoff and settle, hover_start, active, hold_end, land, done);
+- the supervisor (`check_lean`), including the mocap staleness stop and the stale guard;
+- N2b;
+- the link client's text protocol, with its timeouts and owed replies;
+- the logs.
+
+**Not ported** (they stay in the Python node, the SITL research tool):
+- the modes b0, b1, axis, stale, nmpc, excite, excite_hi, nmpc_hover and stall;
+- the stress options and `--stream-lead`;
+- the drawn charge (`board_distribution`, `--charge-times`);
+- the in-process solvers;
+- the GC options;
+- `--stall-at`;
+- `--switch-interval`;
+- `--clock-topic` (a ROS remap does the same).
+
+**The drawn charge in the harness only:** the committed slice reference was recorded with the drawn charge. The harness can feed the node core a recorded sequence of charges, taken from the Python node's own draws. The node itself has only the fixed charge.
+
+## 2. Design
+### 2.1 Layers
+```
+app/x500/cpp/                         ament_cmake package x500_cpp_node (also builds with plain CMake, no ROS)
+  include/x500/*.hpp                  the core library x500_core: no ROS, no I/O of its own, no threads
+  src/core/*.cpp
+  src/harness/replay_main.cpp         x500_replay: the lockstep harness (no ROS)
+  src/ros/node_main.cpp               x500_node: the rclcpp shell (built only when ament_cmake, rclcpp, px4_msgs are found)
+  include/x500/tcp_link.hpp           the shell's link client (POSIX TCP; ROS-free, tested on its own)
+  tests/core_tests.cpp                C++ unit tests + the Python/numpy vector file (own CHECK macros; no framework)
+  tests/link_tests.cpp                x500_link_test: the link client against a scripted local server
+  (tests/, not test/: the repository's .gitignore excludes every directory named test)
+```
+
+**The core library holds:**
+- the callbacks' state handling;
+- N2b and its buffers;
+- the tick (xref, charge, request text);
+- the rollout (`px4cl_fast`'s scalar model);
+- plan sequencing and setpoint interpolation;
+- the supervisor, the stale guard and the phases;
+- the link's request and reply text;
+- the log buffers.
+
+Every function takes its times as arguments, through an `Env` interface with four reads:
+- `now()`: the node's time;
+- `mono()`: the monotonic wall time;
+- `thread_cpu()`;
+- `perf()`.
+
+Messages go out through an `Out` interface with three calls: `setpoint`, `offboard_mode` and `vehicle_command`.
+
+**The shell** contains:
+- the rclcpp node, its subscriptions and publishers;
+- the 50 ms tick and 20 ms stream timers, on the node's clock;
+- the TCP socket to the server;
+- the solver thread;
+- the log writer at exit.
+
+### 2.2 Threads and the hand-off
+1. **The executor thread** (a `SingleThreadedExecutor`, as rclpy's single thread) runs every subscription and both timers, so the core's state is touched by one thread only. The tick builds and sends the request itself (as the Python HIL path does since 2026-12-06), then posts the job to the solver thread.
+2. **The solver thread** waits on a condition variable. It then:
+   - reads the reply (blocking, with the deadline counted from the send);
+   - parses it;
+   - updates the sequencer;
+   - rolls the plan out (25 RK4 steps, microseconds);
+   - builds the setpoint tables;
+   - stores the plan and clears the in-flight mark under the **plan-store mutex**.
+
+   The plan-store mutex guards the plans, the expected `t_apply`, the in-flight set and the sequencer. Every critical section is a few map operations: the stream and the supervisor never wait on a solve. There is no GIL, so a reply no longer waits for the executor thread to release one.
+3. **The harness** runs the same core with no threads: it calls the tick, then the same completion function with the recorded reply (lockstep), with times injected from the tape.
+4. **Stalls:** the Python stall report is ported (the largest gap between callback entries and between stream publications, per phase). Each callback's span and thread CPU time go to `cbspans`, as now.
+
+### 2.3 Clocks
+- **Sim time:** `use_sim_time` is on. `now()` is the node clock's nanoseconds × 1e-9 (as rclpy). The timers are made with `rclcpp::create_timer(node, node->get_clock(), …)`, which exists in both Humble and Jazzy.
+- **System time:** `use_sim_time` is off, and `now()` reads `CLOCK_REALTIME` directly as nanoseconds × 1e-9 (as the Python lean path's `time.time_ns()`). The timers are on the node's ROS clock (= system time).
+- **The monotonic, thread-CPU and perf stamps** are `CLOCK_MONOTONIC`, `CLOCK_THREAD_CPUTIME_ID` and `CLOCK_MONOTONIC` in double seconds, so the stage columns are directly comparable with the server's stamps.
+
+### 2.4 QoS
+As the Python node, so that identity is about arithmetic and logic, not queueing:
+- **PX4 topics:** best effort, transient local, KEEP_LAST 1;
+- **mocap:** reliable, depth 50;
+- **ground truth:** sensor-data QoS.
+
+A deeper odometry queue is a separate, later change, measured on the bench.
+
+### 2.5 Logs
+- **During the run:** every log is a column buffer with memory reserved at start (row counts from the run length), so an append never reaches the allocator in steady state. Nothing is written until the node stops.
+- **At exit**, the shell writes `raw/<log>.npy` (float64, the Python node's columns) and `node_summary.json`: result, events, supervisor, counts, the HIL summary inputs, stalls, RSS points, and cpuidle at start and end.
+- **The adapter** `app/x500/sitl/cpp_arena.py` (Python, tested) turns that directory into the Python node's layout:
+  - `<log>.npz` as `np.savez_compressed` writes it;
+  - `odom.npz` from the raw odometry fields, by `state_bridge.odometry_to_state` (exactly as the Python lean node does after its run);
+  - `cbspans.npz` with its kinds;
+  - `arena.json`, with the same fields and the same summary functions (`link_stress.chain_summary`, `hil_summary`).
+
+  `analyze_hilk.py` and `analyze_bench.py` then run unchanged.
+- **Python-only fields:** `rss.*.gc_freeze_count` is 0 and `stalls.gc_full` has `n` = 0, labelled "C++ node: no garbage collector".
+
+### 2.6 Arithmetic rules (identity)
+**Compile flags:** `-O2 -ffp-contract=off -fno-fast-math -fno-builtin-sin -fno-builtin-cos -fno-builtin-sincos` (`-fexcess-precision=standard` is implied on x86-64 SSE2). Doubles where Python uses float64; float32 only where a message field is float32.
+
+**Why the three `-fno-builtin` flags:** without them, GCC merges `cos(a)` and `sin(a)` of one argument (`references.ref_p`) into one `sincos()` call. glibc's `sincos` differs from its `cos` by one ulp on some arguments. Python calls `cos` and `sin` separately. This was found on the slice: one `xref` value of 33 000 in the `solves` log. With the flags, the node calls the same two functions Python calls, so this is not a libm exception (§4.2).
+
+**Each Python or numpy operation on the identity path is reproduced:**
+
+| Python or numpy | C++ |
+|---|---|
+| `float % float` (`wrap_pi`) | CPython's `float_rem` (`fmod`, then the sign rule) |
+| `min`/`max` of two floats | Python's rule: the first argument unless the second compares strictly smaller or larger, which also fixes NaN |
+| `math.hypot(a, b)` (`px4cl_fast._deriv`) | CPython 3.10's own algorithm (`vector_norm`), not libm. Checked bit for bit against `math.hypot` on random and recorded inputs |
+| `np.hypot` (diagnostics only) | libm `hypot`, as numpy calls it |
+| `np.interp` (N2b) | numpy 1.21's `arr_interp`, with `binary_search_with_guess` and the exact-hit and NaN branches |
+| `np.nan_to_num`, `bisect_right` | ported |
+| `math.degrees` | `x * (180/π)` (CPython; checked: `x / (π/180)` differs on 11 % of inputs) |
+| `math.radians` | `x * (π/180)` |
+| `int(math.floor)`, `math.ceil` | as Python |
+| `%.9g` request text, `%.Nf` in event strings | `snprintf`, correctly rounded like Python's formatting; NaN written as `nan`, never `-nan` |
+| reply parsing | `strtod`, correctly rounded like Python's `float()` |
+| `np.linalg.norm` (takeoff settle only) | `sqrt(x0² + x1² + x2²)`: equal to numpy's (OpenBLAS `ddot`) on 22 000 vectors on the PC. Not on the request path |
+| `T @ v` (lpos acceleration, NED → ENU) | the `0.0 + …` sum, as `_mv3`: equal to numpy's matmul on every signed-zero case |
+
+- **The sums in `_mv3`/`_mm3`** start from `+0.0`, so signed zeros match the numpy path.
+- **Euler-angle rates** (`np.linalg.solve`) are not used by any output of the node. Only the odometry log has them, and the adapter computes it in Python.
+- **The board (aarch64):** GCC's default `-ffp-contract=fast` may fuse multiply-adds in numpy's C code (`np.interp`), in OpenBLAS, or in CPython's `math.hypot`. The C++ node keeps `-ffp-contract=off`. Identity on the board (next go) is therefore an open check, not assumed: where the board's Python or numpy fuses, the difference is listed and resolved there. The vector file (`cpp_vectors.py` → `x500_core_tests`) localizes such a difference to one function before any replay.
+- **The checks of these rules:** `cpp_vectors.py` writes, from this machine's Python and numpy, bit-for-bit cases for:
+  - `math.hypot`;
+  - `np.interp`, with duplicate times, exact hits and the ends;
+  - `wrap_pi`, `%.9g` and `repr`;
+  - `odometry_lean`, on the bench inputs' recorded odometry and edge cases;
+  - `tilt_deg`;
+  - the rollout;
+  - `T @ v` and the norm.
+
+  `x500_core_tests` checks them: about 170 000 cases, all equal on the PC (Python 3.10.12, numpy 1.21.5, glibc 2.35) and in the Jazzy image (Python 3.12.3, numpy 1.26.4, glibc 2.39).
+
+### 2.7 Identity procedure
+**The tape:**
+- `app/x500/sitl/cpp_tape.py` runs the Python node in lockstep: `node_replay.py`'s driver for replay-format inputs, and a lockstep bench driver for the bench inputs, which replays the whole flight from preflight.
+- A tap records every delivery to the node in order: the time, the event kind and the message fields as the node sees them (float32 message fields as their float32 values).
+- It also records every reply text the stub server returned and the charges drawn.
+
+**The Python reference:**
+- the requests (text);
+- the x sent;
+- the stream rows;
+- every published message (setpoints, offboard modes, vehicle commands; fields and order);
+- the per-tick logs (`ticks`, `solves`, `tickx`, `hil`) without their wall-time columns.
+
+**The C++ side and the comparison:**
+- `x500_replay TAPE OUT` runs the core on the tape and writes the same quantities.
+- `cpp_identity.py` compares them **bit for bit**: float64 bytes, float32 bytes, and text.
+- **Determinism:** the bench driver serves the node's wall-clock reads (`time.monotonic`) from the replay clock, because the preflight's command throttle reads it. The harness uses the tape's times for both clocks.
+
+**Inputs, in the go's order:**
+1. the slice `slice_R1_seed6_60` against its committed reference (drawn charge, from the tape) and with the flying configuration;
+2. `hilw8_R1_seed6`, `hilw8_R2_seed6`;
+3. the six bench inputs, with the stub's replies taken from each input's recorded HIL W8 run, by k.
+
+**Off-nominal paths:** `cpp_tape.py` also perturbs the inputs, identically on both sides:
+- `--drop-odom`;
+- `--gap odom|lpos|mocap:A:B`;
+- `--timeout-ks`: the stub withholds a reply, so the read times out, and sends it late before the next one.
+
+**The link client's socket side** (owed replies, the deadline, error lines) is tested separately: `x500_link_test` runs it against a scripted local server.
+
+**The libm exception list** is in §4.2 (empty, ideally).
+
+## 3. Files
+**C++** (`app/x500/cpp/`):
+- the package files: `CMakeLists.txt`, `package.xml`;
+- the headers, `include/x500/`: `pyarith.hpp`, `model.hpp`, `vehicle.hpp`, `plan.hpp`, `logbuf.hpp`, `node_core.hpp`, `tcp_link.hpp`;
+- the core, `src/core/`: `pyarith.cpp`, `model.cpp`, `vehicle.cpp`, `plan.cpp`, `logbuf.cpp`, `node_core.cpp`;
+- the harness `src/harness/replay_main.cpp` and the shell `src/ros/node_main.cpp`;
+- the tests, `tests/`: `core_tests.cpp`, `link_tests.cpp`.
+
+**Python and scripts** (`app/x500/sitl/`):
+
+| File | Purpose |
+|---|---|
+| `cpp_tape.py` | the lockstep tape and the Python reference, with the perturbations |
+| `cpp_identity.py` | the comparison |
+| `cpp_identity_all.py` | every input of the go |
+| `cpp_vectors.py` | the bit-for-bit vectors |
+| `cpp_arena.py` | the adapter to the Python node's layout |
+| `cmodel_server_check.py` | the SIL link server against the in-process solver |
+| `cpp_bench_dry.sh` | the PC dry run at vehicle rates |
+| `specs/cppsil.txt` | the SIL smoke spec |
+
+**Changed:**
+- `sitl/arena_session.sh`, `sitl/batch.sh` and `docker/run_px4.sh`: `NODE_IMPL=cpp` with `CPP_SOLVER`, and the build mounted read-only;
+- `app/kria-pynq/board_px4cl/stage_hilk.sh`: the C++ sources, the identity tools and the check script are staged; still nothing starts.
+
+**Also new:**
+- `app/x500/test_cpp_node.py`;
+- `app/kria-pynq/board_px4cl/cpp_board_check.sh`;
+- this file.
+
+**Builds** (outside the repo, `~/nmpc_sim/x500_cpp/`):
+- `build_native`: GCC 11, no ROS;
+- `build_jazzy`: in the image;
+- `build_humble`: the PC's Humble, with `humble_ws`, a `px4_msgs` 2.0.1 build.
+
+## 4. Results
+### 4.1 Identity (PC, 2026-12-09)
+**Setup:**
+- the C++ core and harness built natively (GCC 11.4, glibc 2.35);
+- the Python reference: `arena_node.py` in lockstep under the PC's Python 3.10.12 and numpy 1.21.5;
+- the flying configuration: `--charge-fixed 0.042 --gc-pause-active --lean-callbacks`;
+- the default configuration: `node_replay`'s, with the drawn charge taken from the tape.
+
+**Compared bit for bit, every item on every case:**
+- the request texts;
+- the x sent;
+- every published message;
+- the stream, ticks, solves, tickx, hil, stages (k), lpos, mocap, status, fs and odom logs, without their wall-time columns;
+- the events, the supervisor, the result and the counters.
+
+**`cpp_identity_all.py`:**
+
+| Input | Configuration | Ticks | Messages (setpoints / offboard / commands) | Result |
+|---|---|---|---|---|
+| slice_R1_seed6_60 | default, **also vs the committed reference** | 60 | 155 / 155 / 0 | identical; reference pass |
+| slice_R1_seed6_60 | flying | 60 | 155 / 155 / 0 | identical |
+| hilw8_R1_seed6 | default, flying | 800 each | 2005 / 2005 / 0 | identical |
+| hilw8_R2_seed6 | default, flying | 800 each | 2006 / 2006 / 0 | identical |
+| bench R1 s6, R1 s7, R1 s8 | flying; the whole flight (preflight to landing) | 800 each | 2835 / 2835 / 2, 2837 / 2837 / 2, 2837 / 2837 / 2 | identical |
+| bench R2 s6, R2 s7, R2 s8 | flying; the whole flight | 800 each | 2827 / 2827 / 2, 2829 / 2829 / 2, 2829 / 2829 / 2 | identical |
+
+The same 12 cases are also identical inside the Jazzy image (Python 3.12.3, numpy 1.26.4, glibc 2.39, GCC 13.3 build).
+
+**Off-nominal paths** (perturbed tapes, flying configuration, all identical):
+
+| Perturbation | Path exercised |
+|---|---|
+| bench R2 s7, `--gap mocap:12:12.25` | mocap staleness stop → hold → land (NAV_LAND) |
+| bench R1 s6, `--timeout-ks 200,201,202` | 3 HIL timeouts ("holding plan 199") → deadline stop → land |
+| bench R1 s8, `--timeout-ks 40,41,100,300,301,500` | 6 isolated or paired misses; the flight completes |
+| bench R2 s6, `--gap odom:20:20.2` | stale-odometry ticks (no solve, plan held), then the odometry-age stop |
+| hilw8 R1, `--gap lpos:10:10.4 --gap lpos:25:25.12` | ax/ay stale → 3 N2b fallbacks → the stale-guard trip (its reason text with `repr` limits) |
+| bench R1 s6, `--drop-odom rand:0.3` | 28 stale ticks, the flight completes |
+
+**Tests:**
+- `x500_core_tests`: 47 checks plus about 170 000 vector cases;
+- `x500_link_test`: 6 checks;
+- `app/x500/test_cpp_node.py`: 6 tests (the slice against Python and the reference, two perturbed slices, a negative check, the adapter).
+
+### 4.2 libm exceptions
+**None.** Every transcendental call on the identity path uses the same libm function as Python, or CPython's own algorithm (`math.hypot`). The one difference found, `sincos`, was a compiler transformation, removed by the flags of §2.6.
+
+### 4.3 Notes
+- **Not exercised by any input:** a body-frame odometry velocity (`velocity_frame` 3). PX4 v1.17 sends NED. The C++ path uses the `_mv3` sum for `R @ v`. numpy's BLAS `dgemv` may round differently, so the frame is marked unverified.
+- **The SIL path differs from SIL C3N-F2's Python path** (in-process solver, not `hil_link`):
+  - the C++ node always uses the HIL logic: a reply late by wall time or past `t_apply` is held, at most 3 in a row;
+  - the Python SIL node fails the trial on its first miss.
+
+  With 0 missed ticks the two produce the same requests.
+
+### 4.4 Builds, PC dry run, SIL smoke
+**Builds:**
+- `x500_node` builds against Jazzy (GCC 13.3, in the image) and against Humble (GCC 11.4, PC native, with `px4_msgs` 2.0.1 built by colcon), with 0 warnings. No API differs between the two distros.
+- `cpp_board_check.sh` against that Humble workspace reports every item OK.
+
+**PC dry run at vehicle rates** (`cpp_bench_dry.sh`; bench on the PC, no plant): bench_pub, bench_mocap, the `cmodel` server and `x500_node` on system time in one container.
+- **The flight:** R1 seed 6 completes preflight to landing: 800 ticks, 0 missed, 0 timeouts.
+- **Received:** odometry 6243 of 6243 sent (100 Hz, none lost), mocap 6242, lpos 3121.
+- **`analyze_bench.py`** runs unchanged. Ready p99 8.5 ms and d_node p99 0.25 ms are PC timings: they say nothing about the A53.
+- **Node RSS:** 35 → 40 MB.
+
+**The SIL link server:** `cmodel_server_check.py` gives the same replies (useq, J bit for bit) as the in-process solver on all 60 slice requests.
+
+**SIL smoke** (2026-12-09, `specs/cppsil.txt`, `NODE_IMPL=cpp CPP_SOLVER=8`; Gazebo SITL, x500_est_mocap, RTF 0.5). Each run is checked against SIL C3N-F2's run of the same seed:
+
+| Run | Outcome | Ticks | Missed / timeouts | N2b / fallback | 3D RMSE C++ / Python C3N-F2 | Paired difference | Smallest tilt margin C++ / Python |
+|---|---|---|---|---|---|---|---|
+| R1 s6 | complete | 800 | 0 / 0 | 800 / 0 | 52.8 / 52.6 mm | +0.17 mm | 2.24° / 2.38° |
+| R2 s6 | complete | 800 | 0 / 0 | 800 / 0 | 51.6 / 58.2 mm | −6.58 mm | 3.15° / 2.18° |
+
+- **Net contacts:** 0 in both runs. The analysis tools (`analyze_hilk` stages, `rtt_split`, `rss_stalls`, `analyze_c`) ran on the adapter's output.
+- **Stage table** (wall ms, median / p99 / max, R1; R2 within 0.4 ms of it):
+
+  | Stage | Median | p99 | Max |
+  |---|---|---|---|
+  | ready | 7.04 | 8.53 | 10.47 |
+  | d_node | 0.13 | 0.20 | 0.21 |
+  | RTT | 6.90 | 8.41 | 10.37 |
+  | server compute (C model on the PC) | 6.59 | 8.07 | 10.12 |
+  | RTT overhead | 0.30 | 0.98 | 1.93 |
+  | N2b | 0.020 | 0.036 | 0.049 |
+  | post-processing | 0.016 | 0.028 | 0.040 |
+
+- **Tick thread CPU:** median 0.15 ms, against about 7 ms for the Python node on the A53.
+- **Stall report:**
+  - the largest callback gap per phase is 9–12.6 ms, except R1's preflight (24 ms);
+  - the stream gaps are about 41–43 ms wall (= 20 ms of sim time at RTF 0.5), except R1's preflight (121 ms, the wait for fresh mocap; Python C3N-F2 R1 has 118 ms at the same point);
+  - there is no garbage collector.
+- **RSS:** 36.6 MB entering active, 43.0 MB leaving it, 44.5 MB at the end.
+- **The paired differences are descriptive:** one seed each, Gazebo is not deterministic, and the two runs differ in solver path (the link against in-process).
+
+## 5. Board build (expected; the next go)
+**Run `cpp_board_check.sh` first** (read-only; staged by `stage_hilk.sh`). It reports the Humble rclcpp, ament_cmake, `px4_msgs` C++ type support in `~/px4_ws`, geometry_msgs, nav_msgs, the compiler, cmake, glibc, Python and numpy, the disk and the memory.
+
+**PC dry runs of the same build:**
+- **Humble:** `px4_msgs` 2.0.1 (the Jazzy image's source) built with colcon on the PC's native Humble, then `x500_node` against it (§4.4).
+- **Jazzy:** `x500_node` built in the image.
+
+**Expected steps on the board** (the user runs them):
+```
+# 0. only if the check reports MISSING for the compiler or cmake:
+sudo apt install build-essential cmake                                            # (sudo)
+# 1. build (no sudo; about 1 GB per compile job on the A53, so -j2)
+source /opt/ros/humble/setup.bash && source ~/px4_ws/install/setup.bash
+cmake -S ~/x500_hil/hilk/app/x500/cpp -B ~/x500_hil/cpp_build -DCMAKE_BUILD_TYPE=Release \
+      -DX500_POINTS_DIR=$HOME/x500_hil/hilk/app/x500/params/px4cl_points
+make -C ~/x500_hil/cpp_build -j2
+# 2. the board's own checks, before any run (no sudo; nothing talks to PX4)
+python3 ~/x500_hil/hilk/app/x500/sitl/cpp_vectors.py /tmp/v.bin && ~/x500_hil/cpp_build/x500_core_tests /tmp/v.bin
+~/x500_hil/cpp_build/x500_link_test
+python3 ~/x500_hil/hilk/app/x500/sitl/cpp_identity_all.py ~/x500_hil/cpp_identity --replay ~/x500_hil/cpp_build/x500_replay
+```
+- **If `px4_msgs` lacks C++ type support** (the HIL-K Python node needs only the Python one), rebuild `~/px4_ws` with colcon, as it was built (no sudo).
+- **The bench inputs' recorded replies:** `cpp_tape.py bench` reads them from the recorded HIL W8 runs in `~/nmpc_sim/logs`, which the board does not have. For the board, the next go adds a small replies file per bench input (about 0.5 MB), staged with the inputs, so that the Python reference also runs on the board. A tape made on the PC would compare the board's C++ with the PC's Python, which is not the same-machine rule.
+- **The vector file localizes an aarch64 difference to one function** (§2.6). Such a difference is reported before any bench.
+
+## 6. The next go (not run in this one)
+1. **The board build** (§5) and identity on the board: the vectors, the link test, the replay inputs, and the bench tapes made on the PC. A difference outside the libm exception stops the work.
+2. **The vehicle-rate bench with the C++ node:**
+   - `bench_board.sh` with a `NODE_IMPL=cpp` mode (to be added: `x500_node` with the same flags, then `cpp_arena.py`; `analyze_bench.py` as now);
+   - the gates of `real_link_plan.md` §6.2 at the 42 ms solve charge;
+   - the validation rule as before (inputs on time).
+3. **HIL-K with the C++ node against SIL C3N-F2:**
+   - `hilk_runner.py` launches `x500_node`, then `cpp_arena.py`;
+   - the plumbing run, 3 acceptance runs, then the 20-run block.
+4. **The charge re-derived from the C++ bench by the same rule:** ⌈max of the validation runs' ready p99 + 3 ms⌉ + `T_HOST_PX4`. It is validated on fresh inputs before it is used.
+5. **Later, separately:** the deeper odometry queue (measured on the bench); thread priorities (`SCHED_FIFO` for the solver thread), if the bench shows the need.

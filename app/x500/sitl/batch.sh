@@ -8,6 +8,7 @@
 # MODEL (env, 2026-12-02): the arena model for every run of the batch; default x500_sniff_mocap (the mockup).
 # PX4CL_POINT (env, 2026-12-04): the PX4CL model point for px4cl runs; default mockup_s5a (S5b/S6).
 # REMOTE (env, 2026-12-05, H2): HOST:PORT of px4cl_server.py on the KV260; px4cl runs then solve on the board (HIL).
+# NODE_IMPL=cpp CPP_SOLVER=W (env, 2026-12-09, go-cpp-node 2.3): the C++ node with a PC-side link server (arena_session.sh).
 # Before each run: wait until (1) no container named nmpc-px4 exists at all (also one still being removed) and
 # (2) no Vivado/Vitis/xsim/csim process runs (bracketed patterns: they cannot match this script or pgrep itself).
 # A run whose folder already holds arena.json is skipped (resume). A run that produced no arena.json (refused before
@@ -51,7 +52,7 @@ grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHT
       exit 4
     fi
     echo "=== $(date +%H:%M:%S) $STAGE $TAG mode $MODE ref $REF seed $SEED lead $LEAD (attempt $attempt)"
-    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
+    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} NODE_IMPL=${NODE_IMPL:-python} CPP_SOLVER=${CPP_SOLVER:-} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
       | grep -E "done:|exit code|already running|job is running|not found" | cut -c1-240
     if ls -d "$LOGS/${STAGE}_${TAG}"_*/arena.json >/dev/null 2>&1; then break; fi
     echo "    no arena.json: not started or aborted; retrying after the wait"

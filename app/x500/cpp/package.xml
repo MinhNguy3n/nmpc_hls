@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>x500_cpp_node</name>
+  <version>0.1.0</version>
+  <description>X500 vehicle node in C++ (C3N-F2 configuration): the core library, the lockstep identity harness and
+    the rclcpp node. docs/x500/cpp_node_plan.md</description>
+  <maintainer email="noreply@example.com">nmpc_hls</maintainer>
+  <license>Proprietary</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>px4_msgs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -93,12 +93,30 @@ if [ "${HILK:-0}" = 1 ]; then
   PIDS+=($REC_PID)
   LAUNCH=(python3 -u -B "$HERE/hilk_client.py" --run-id "$TAG" --out "$OUT" --check-first "${HILK_CHECK:-0}" --)
   LOGF="$OUT/hilk_client.log"
+elif [ "${NODE_IMPL:-python}" = cpp ]; then
+  # go-cpp-node 2.3 (2026-12-09): the C++ node (x500_node, built for Jazzy in ~/x500_cpp/build_jazzy, mounted by
+  # run_px4.sh) instead of arena_node.py; px4cl mode only. CPP_SOLVER=W: a PC-side link server first
+  # (app/kria-pynq/px4cl_server.py --backend cmodel: the C model serve binary the Python SIL node runs in-process,
+  # W$CPP_SOLVER at $PX4CL_POINT; sitl/cmodel_server_check.py shows its replies equal the in-process solver's) on
+  # 127.0.0.1:5760, and the node talks to it. After the node: cpp_arena.py builds arena.json and the .npz logs.
+  if [ -n "${CPP_SOLVER:-}" ]; then
+    SBIN=$(python3 -B -c "import sys; sys.path.insert(0, '$HERE/..'); import planner_cl as PC; PC.use_point('$PX4CL_POINT'); print(PC.solver_binary(int('$CPP_SOLVER')))")
+    python3 -u -B "$HERE/../../kria-pynq/px4cl_server.py" --backend cmodel --binary "$SBIN" --bind 127.0.0.1 \
+      --port 5760 --log "$OUT/server_solves.csv" > "$OUT/server.log" 2>&1 &
+    PIDS+=($!)
+    for _ in $(seq 40); do grep -q listening "$OUT/server.log" && break; sleep 0.25; done
+    REMOTE=127.0.0.1:5760
+  fi
+  LAUNCH=(~/x500_cpp/build_jazzy/x500_node --points-dir "$HERE/../params/px4cl_points"); LOGF="$OUT/arena.log"
 else LAUNCH=(python3 -u -B "$HERE/arena_node.py"); LOGF="$OUT/arena.log"; fi
 "${LAUNCH[@]}" --mode "$MODE" --ref "$REF" --yaw-mode "$YAW_MODE" --seed "$SEED" \
   --solver "$SOLVER" --charge-mode "$CHARGE" --duration "$DURATION" --stall-at "$STALL_AT" --stall-s "$STALL_S" --lead "$LEAD" --weights "$WEIGHTS" --px4cl-point "$PX4CL_POINT" \
   --gt-topic "$GT" --out "$OUT" $([ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote "$REMOTE") $([ -n "${REMOTE_MODEL:-}" ] && [ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote-model "$REMOTE_MODEL") $([ "${REF_START:-0}" = 1 ] && echo --ref-start) --state-est "${STATE_EST:-node}" ${NODE_ARGS:-} 2>&1 | tee "$LOGF" \
   | grep -E "phase|supervisor|done|axis|cut|HIL|\{\"result"
 rc=${PIPESTATUS[0]}
+if [ "${NODE_IMPL:-python}" = cpp ] && [ "${HILK:-0}" != 1 ]; then   # the Python node's layout (arena.json, *.npz)
+  python3 -B "$HERE/cpp_arena.py" "$OUT" >> "$LOGF" 2>&1 || echo "cpp_arena.py failed (see $LOGF)"
+fi
 kill -INT $MOCAP_PID 2>/dev/null; sleep 2
 if [ -n "$REC_PID" ]; then                 # stop the recorder (it writes on SIGINT), then the truth substitution
   kill -INT $REC_PID 2>/dev/null

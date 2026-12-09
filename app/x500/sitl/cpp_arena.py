@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""The C++ node's run directory -> the Python node's layout (go-cpp-node 2.1.5; docs/x500/cpp_node_plan.md 2.5), so
+that analyze_hilk.py, analyze_bench.py and the other tools run on it unchanged:
+  raw/<log>.npy  -> <log>.npz (np.savez_compressed, key "a", as arena_node writes them)
+  raw/odom_raw.npy -> odom.npz: the raw VehicleOdometry fields converted by state_bridge.odometry_to_state after the
+                   run, exactly as arena_node --lean-callbacks converts its own odom_raw
+  raw/cbspans.npy + raw/cbspans_kinds.txt -> cbspans.npz (a, kinds)
+  node_summary.json -> arena.json: the same fields as arena_node's, the summaries by the same functions
+                   (link_stress.chain_summary; arena_node.hil_summary's arithmetic)
+Python-only fields: rss.*.gc_freeze_count = 0; stalls.gc_full.n = 0 ("C++ node: no garbage collector").
+
+    python3 cpp_arena.py RUN_DIR          (writes the files next to raw/; raw/ is kept)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent))
+import link_stress as LS  # noqa: E402
+import state_bridge as B  # noqa: E402
+
+LOGS = ("stream", "ticks", "status", "fs", "solves", "tickx", "lpos", "timesync", "mocap", "stages", "hil", "gt",
+        "uplink")
+LABEL_BASE = "SITL, model {model} (see app/x500/params/ for its source), PX4CL point {point}"
+
+
+def odom_rows(raw: np.ndarray) -> np.ndarray:
+    """odom_raw rows (t_avail mono ts tss pf vf position(3) q(4) velocity(3) angular_velocity(3)) -> the odom log
+    rows (t_recv_sim t_recv_wall t_px4 t_px4_sample valid x(12)), by state_bridge.odometry_to_state as arena_node does
+    after a --lean-callbacks run (the fields as float32, as the messages hold them)."""
+    raw = np.asarray(raw, float)
+    if raw.ndim != 2 or not len(raw):
+        return np.array([], float)
+    uw = B.YawUnwrapper()
+    out = []
+    for r in raw:
+        ts, tss = int(r[2]), int(r[3])
+        f = r[6:19].astype(np.float32)
+        s = B.odometry_to_state(int(r[4]), f[0:3], f[3:7], int(r[5]), f[7:10], f[10:13], uw, ts, tss)
+        out.append([r[0], r[1], ts * 1e-6, tss * 1e-6, float(s.valid), *s.x])
+    return np.array(out, float)
+
+
+def _st(x):
+    x = np.asarray(x, float)
+    x = x[np.isfinite(x)]
+    return {"n": int(x.size), "median_ms": 1e3 * float(np.median(x)), "p99_ms": 1e3 * float(np.percentile(x, 99)),
+            "max_ms": 1e3 * float(x.max())} if x.size else {"n": 0}
+
+
+def _args(argv: list) -> dict:
+    """The node's flags (the C3N-F2 subset), as the C++ node parsed them."""
+    a = {"ref": "R1", "yaw_mode": "tangent", "seed": 1, "weights": 1, "px4cl_point": "mockup_s5a", "state_est": "node",
+         "ref_start": False, "charge_fixed": None, "charge_mode": "board_distribution", "remote": None,
+         "remote_model": None, "remote_deadline": 0.05, "hil_max_consecutive": 3, "hil_max_miss_frac": 0.01,
+         "stale_odom": 0.030, "stale_acc": 0.080, "stale_ticks": 3, "gt_off": False, "system_time": False,
+         "gc_pause_active": False, "gt_topic": "/model/x500_sniff_mocap_0/odometry_gt", "lean_callbacks": False}
+    conv = {"seed": int, "weights": int, "charge_fixed": float, "remote_deadline": float, "hil_max_consecutive": int,
+            "hil_max_miss_frac": float, "stale_odom": float, "stale_acc": float, "stale_ticks": int}
+    flat = []
+    for s in argv:
+        flat += s.split("=", 1) if s.startswith("--") and "=" in s else [s]
+    i = 0
+    while i < len(flat):
+        k = flat[i][2:].replace("-", "_") if flat[i].startswith("--") else None
+        if k in ("ref_start", "gt_off", "system_time", "gc_pause_active", "lean_callbacks"):
+            a[k] = True
+        elif k in a and i + 1 < len(flat):
+            i += 1
+            a[k] = conv.get(k, str)(flat[i])
+        i += 1
+    return a
+
+
+def convert(run: Path) -> dict:
+    raw = run / "raw"
+    s = json.loads((run / "node_summary.json").read_text())
+    a = _args(s.get("args", []))
+    logs = {}
+    for name in LOGS:
+        p = raw / f"{name}.npy"
+        logs[name] = np.load(p) if p.exists() else np.array([], float)
+        np.savez_compressed(run / f"{name}.npz", a=logs[name])
+    np.savez_compressed(run / "odom.npz", a=odom_rows(np.load(raw / "odom_raw.npy")))
+    if (raw / "cbspans.npy").exists():
+        kinds = (raw / "cbspans_kinds.txt").read_text().splitlines() if (raw / "cbspans_kinds.txt").exists() else []
+        np.savez_compressed(run / "cbspans.npz", a=np.load(raw / "cbspans.npy").reshape(-1, 4), kinds=np.array(kinds))
+    tickx, hil, stages = logs["tickx"], logs["hil"], logs["stages"]
+    tx = tickx if tickx.ndim == 2 else np.zeros((0, 14))
+    hc = s["hil_counts"]
+    rows = hil if hil.ndim == 2 else np.zeros((0, 8))
+    ticks = max(hc["ticks"], 1)
+    n_miss = hc["missed_ticks"]
+    hil_sum = {"label": "HIL engineering (KV260 board solver over TCP; no tracking claim)", "remote": a["remote"],
+               "backend": hc["backend"], "model": hc["model"], "expected_model": a["remote_model"],
+               "config": hc["config"], "deadline_ms": 1e3 * a["remote_deadline"], "ticks": hc["ticks"],
+               "missed_ticks": n_miss, "timeouts": hc["timeouts"], "late_after_t_apply": hc["late_after_t_apply"],
+               "max_consecutive_missed": hc["max_consecutive_missed"], "miss_frac": n_miss / ticks,
+               "limits": {"max_consecutive": a["hil_max_consecutive"], "max_miss_frac": a["hil_max_miss_frac"]},
+               "link_fail": bool(n_miss / ticks > a["hil_max_miss_frac"]
+                                 or hc["max_consecutive_missed"] >= a["hil_max_consecutive"]),
+               "rtt": _st(rows[rows[:, 4] == 0, 5] if len(rows) else []),
+               "server_compute": _st(rows[:, 6] if len(rows) else []), "pl_run": _st(rows[:, 7] if len(rows) else [])}
+    model = a["gt_topic"].split("/")[2] if a["gt_topic"].count("/") >= 3 else a["gt_topic"]
+    label = ("HIL engineering (Gazebo SITL plant, KV260 board solver over TCP; no tracking claim); "
+             + LABEL_BASE.format(model=model, point=a["px4cl_point"]) + "; node: x500_cpp_node (C++)")
+    gaps = s.get("gaps", {})
+    stg = stages if stages.ndim == 2 else np.zeros((0, 14))
+    info = {
+        "label": label, "node": "x500_cpp_node", "px4cl_point": a["px4cl_point"], "mode": "px4cl", "ref": a["ref"],
+        "yaw_mode": a["yaw_mode"], "seed": a["seed"], "solver": f"board {a['remote']}", "weights": a["weights"],
+        "nu": 3, "charge_mode": a["charge_mode"], "charge_times": None, "switch_interval": None,
+        "charge_fixed": a["charge_fixed"], "gc_pause_active": a["gc_pause_active"], "lead": 0.0, "stall": [0, 1.0],
+        "ref_start": a["ref_start"], "state_est": a["state_est"],
+        "state_est_L_px4_s": 0.010 if a["state_est"] == "n2b" else None, "state_est_ticks": s["state_est_ticks"],
+        "start": s["start"], "active_s": 40.0, "result": s["result"], "supervisor": s["supervisor"],
+        "nmpc": s["nmpc"], "hil": hil_sum,
+        "staleness": {"limits_s": {"odom": a["stale_odom"], "acc": a["stale_acc"]}, "ticks": a["stale_ticks"],
+                      **s["staleness_counts"]},
+        "stress": {"active": False, "down_odom": None, "down_lpos": None, "node_s": 0.0, "solve": None, "up": None,
+                   "stream_lead_s": 0.0, "realized_down_odom": None, "realized_down_lpos": None, "realized_up": None,
+                   "chain_t_apply_minus_t_meas": LS.chain_summary([r[12] for r in tx if np.isfinite(r[12])])},
+        "tick_cpu": LS.chain_summary([r[7] for r in tx]), "tick_wall": LS.chain_summary([r[13] for r in tx]),
+        "n2b_wall": LS.chain_summary([r[8] for r in tx if r[8] > 0]),
+        "events": s["events"], "active_t0": s["active_t0"], "net_contacts": s["net_contacts"], "gt_off": a["gt_off"],
+        "clock_topic": "/clock",
+        "diag_config": {"label": "go-rtt-diagnostic-session 3.3: the run's timing configuration",
+                        "switch_interval_s": None, "time_source": "system" if a["system_time"] else "sim (/clock)",
+                        "lean_callbacks": True, "cpuidle_disabled": s.get("cpuidle_disabled"),
+                        "cpuidle_usage_delta": s.get("cpuidle_usage_delta"),
+                        "server_stamps": bool(len(stg) and np.isfinite(stg[:, 12]).any()),
+                        "threads": s.get("threads")},
+        "rss": {"label": "node process RSS (kB, /proc/self/statm) entering and leaving active and at the end "
+                         "(C++ node: no garbage collector; gc_freeze_count 0)", **s.get("rss_points", {}),
+                "end": s.get("rss_end")},
+        "stalls": {"label": "largest wall-time gaps between executor callback entries and between stream "
+                            "publications, overall and per phase (report, not a gate; go-gc-freeze-hilk-rerun 2)",
+                   **{f"{k}_gap": max(v.values(), key=lambda m: m["gap_ms"]) if v else None for k, v in gaps.items()},
+                   **{f"{k}_gap_per_phase": v for k, v in gaps.items()},
+                   "first_callback_wall": s.get("first_callback_wall"),
+                   "gc_full": {"label": "C++ node: no garbage collector", "n": 0, "list": []}},
+        "log_columns": {
+            "odom": "t_recv_sim t_recv_wall t_px4 t_px4_sample valid x(12)",
+            "gt": "t_sim x y z qw qx qy qz (ENU / FLU->ENU)",
+            "stream": "t_sim t_wall phase source(0 direct,1 plan,2 hold) p(3) v(3) yaw (arena ENU)",
+            "ticks": "k t_tick t_meas charge_solve charge t_apply wall_start wall_end sim_start sim_end "
+                     "ready_by_t_apply J infeasible_stage_frac w_min w_max pred_over_tilt pred_max_tilt_deg "
+                     "x_meas(12) x_pred(12) u0(4)",
+            "status": "t_sim nav_state arming_state failsafe", "fs": "t_sim offboard_lost local_pos_invalid",
+            "solves": "k t_apply x_pred(12) u_curr(4) warm(25x4) useq(25x4) xref(25x12) plan_xyz(26x3) J",
+            "hil": "k t_apply wall_start wall_end timed_out rtt_s t_compute_s t_hw_s",
+            "tickx": "k t_tick t_meas odom_age acc_age stale_acc n2b_attempted cpu_tick_s n2b_wall_s charge_node "
+                     "charge_solve charge_up chain(t_apply - t_meas) wall_tick_s",
+            "lpos": "t_avail t_px4 t_px4_sample", "timesync": "t_sim t_px4 remote observed_offset "
+            "estimated_offset rtt (s)", "uplink": "t_release(PX4 receive) t_setpoint_stamp",
+            "mocap": "t_recv_sim t_recv_wall_monotonic t_capture",
+            "cbspans": "wall_start wall_end kind cpu_s (executor-thread callbacks; kinds in cbspans.npz 'kinds')",
+            "stages": "k m_tick0 n2b_s m_tick1 m_job0 m_sent m_reply m_ready rtt_s t_compute_s t_hw_s m_call "
+                      "t_srv_recv t_srv_send (monotonic s; the tick sends the request, the solver thread reads the "
+                      "reply)"}}
+    (run / "arena.json").write_text(json.dumps(info, indent=1, default=float))
+    return info
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("run")
+    a = ap.parse_args(argv)
+    info = convert(Path(a.run))
+    print(json.dumps({"result": info["result"], "nmpc": info["nmpc"], "hil": {k: info["hil"][k] for k in (
+        "ticks", "missed_ticks", "timeouts")}}, default=float))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
