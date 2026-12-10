@@ -32,6 +32,7 @@ PERTURBED = [  # (name, what, input, extra cpp_tape arguments)
     ("pert_odom_gap", "bench", "bench_hilw8_c3n_R2_seed6.npz", ["--gap", "odom:20:20.2"]),
     ("pert_lpos_gap", "replay", "hilw8_R1_seed6.npz", ["--gap", "lpos:10:10.4", "--gap", "lpos:25:25.12"]),
     ("pert_drop_rand", "bench", "bench_hilw8_c3n_R1_seed6.npz", ["--drop-odom", "rand:0.3", "--drop-seed", "3"]),
+    ("pert_sysid2", "bench", "bench_hilw8_c3n_R2_seed8.npz", ["--sysid", "2"]),     # go-step4-readiness 3.1
 ]
 
 

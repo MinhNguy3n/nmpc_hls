@@ -30,7 +30,7 @@ constexpr double T_HOST_PX4 = 0.004;
 constexpr int CMD_DO_SET_MODE = 176, CMD_COMPONENT_ARM_DISARM = 400, CMD_NAV_LAND = 21;
 constexpr double PX4_CUSTOM_MAIN_MODE_OFFBOARD = 6.0;
 constexpr int NAV_STATE_OFFBOARD = 14, ARMING_STATE_DISARMED = 1, ARMING_STATE_ARMED = 2;
-extern const char* const PHASES[7];
+extern const char* const PHASES[8];  // + "dry" (the C++ node's --dry mode only)
 
 struct Config {
   std::string ref = "R1", yaw_mode = "tangent", px4cl_point = "mockup_s5a", state_est = "node";
@@ -48,6 +48,10 @@ struct Config {
   bool gt_off = false, system_time = false, tick_logs = true, gc_pause_active = false, lean_callbacks = false;
   bool chunked_logs = false;      // the node: bounded log chunks taken by a writer thread (the harness: all in memory)
   long test_throw_at_tick = 0;    // TEST ONLY (--test-throw-at-tick K): tick K throws (the crash-path test)
+  // go-step4-readiness 3.2: --dry streams setpoints and runs the real tick for --dry-duration s, never arms, never
+  // requests Offboard, sends no vehicle_command (the shell creates no publisher); the supervisor is logged only
+  bool dry = false;
+  double dry_duration = 300.0;
   std::vector<std::string> ignored;  // accepted Python flags that change nothing here
 };
 // The Python node's flags (the C3N-F2 subset); throws std::invalid_argument on anything outside it.
@@ -115,6 +119,8 @@ struct Job {
 struct StatusIn {
   long nav_state = 0, arming_state = 0;
   bool failsafe = false, pre_flight_checks_pass = false;
+  long system_id = 1, component_id = 1;  // the vehicle's own (go-step4-readiness 3.1): the commands' target
+  uint64_t timestamp = 0;                // (us, as received; the rx log)
 };
 struct LposIn {
   uint64_t timestamp = 0, timestamp_sample = 0;
@@ -136,8 +142,8 @@ class NodeCore {
   void on_odom(const OdomIn& m);
   void on_lpos(const LposIn& m);
   void on_status(const StatusIn& m);
-  void on_land(bool landed);
-  void on_fs(bool offboard_lost, bool local_position_invalid);
+  void on_land(bool landed, uint64_t timestamp = 0);
+  void on_fs(bool offboard_lost, bool local_position_invalid, uint64_t timestamp = 0);
   void on_mocap(int64_t sec, int64_t nanosec);
   void on_gt(const GtIn& m);
   void on_timesync(const TimesyncIn& m);
@@ -166,6 +172,8 @@ class NodeCore {
  private:
   std::optional<std::string> hil_setpoint(double now, double p[3], double v[3], double& yaw);  // nullopt / "missed"
   bool n2b_x_pred(double t_meas, double t_apply, const double psp[3], X12& out);
+  void tick_dry();
+  void stream_dry();
   void send(const double p_enu[3], const double* v_enu, double yaw_enu, int source);
   void cmd(int c, double p1 = 0.0, double p2 = 0.0);
   void gap_mark(int kind);
@@ -234,6 +242,10 @@ class NodeCore {
   std::vector<std::pair<double, std::string>> contacts_;
   bool seed_sent_ = false;
   bool body_frame_reported_ = false;
+  std::optional<double> dry_t0_;
+  bool dry_sup_reported_ = false;
+  uint64_t dry_seq_ = 0;
+  long cmd_target_sys_ = -1, cmd_target_comp_ = -1;  // the last target of a vehicle_command (logged on change)
   // the stall report: per kind (0 callback, 1 stream), per phase: (gap_ms, wall, t_sim, phase)
   std::optional<double> gap_last_[2];
   std::map<std::string, std::array<double, 3>> gap_[2];
@@ -255,6 +267,9 @@ class NodeCore {
   // logs: the Python node's columns (arena.json log_columns). odom_raw: the raw fields, converted by the adapter.
   Log L_odom_raw, L_stream, L_ticks, L_status, L_fs, L_solves, L_tickx, L_lpos, L_timesync, L_mocap, L_stages, L_hil,
       L_gt, L_uplink;
+  // go-step4-readiness 3.3: every status / land / failsafe / timesync message received (t_recv, mono, topic, its
+  // timestamp in s); and the dry mode's per-tick input label
+  Log L_rx, L_dry;
 };
 
 }  // namespace x500

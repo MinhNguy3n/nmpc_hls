@@ -93,6 +93,8 @@ class LogWriter {
   double cpu_s() const { return cpu_s_.load(); }  // the writer thread's own CPU time
   long flushes() const { return flushes_.load(); }
   double max_flush_ms() const { return max_flush_ms_.load(); }
+  // raw/counts.csv: the header once, then one row per flush (t_mono, then what row() appends)
+  void set_counts(const std::string& header, std::function<void(std::string&)> row);
 
  private:
   void run();
@@ -102,6 +104,8 @@ class LogWriter {
   std::vector<FILE*> files_;
   FILE* ev_ = nullptr;
   FILE* th_ = nullptr;
+  FILE* cn_ = nullptr;
+  std::function<void(std::string&)> counts_;
   double interval_s_;
   std::function<void(std::string&)> events_;
   std::thread thread_;

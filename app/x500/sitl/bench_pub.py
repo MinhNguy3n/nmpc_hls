@@ -153,7 +153,8 @@ def main(argv=None) -> int:
                                        v_xy_valid=True, v_z_valid=True)
             st_ = (r[1], r[1])
         elif kind == "status":
-            msg = VehicleStatus(nav_state=int(r[1]), arming_state=int(r[2]), failsafe=bool(r[3]),
+            msg = VehicleStatus(nav_state=int(r[1]), arming_state=int(r[2]), failsafe=bool(r[3]), system_id=1,
+                                component_id=1,
                                 pre_flight_checks_pass=True)
             st_ = (r[0], None)
         elif kind == "fs":

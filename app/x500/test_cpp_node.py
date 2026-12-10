@@ -124,3 +124,43 @@ def test_adapter_loads_chunks_of_a_killed_run(tmp_path):
     assert info["summary_rebuilt"] and info["nmpc"]["solves"] == 60 and info["charge_fixed"] == 0.042
     assert np.load(run / "ticks.npz")["a"].shape == (60, 44)
     assert [e["event"] for e in info["events"]] == [e["event"] for e in s["events"]]
+
+
+BENCH = HERE / "params/bench/bench_hilw8_c3n_R1_seed6.npz"
+
+
+def dry_run(tmp_path, *gap) -> tuple:
+    """go-step4-readiness 3.2: a bench tape replayed by the C++ core in --dry mode (the Python node has no dry mode)."""
+    out = tmp_path / "t"
+    r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/cpp_tape.py"), "bench", str(BENCH), str(out),
+                        f"--node-args={FLY}", *gap], capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stderr[-2000:]
+    r = subprocess.run([str(REPLAY), str(out / "tape.bin"), str(out / "dry"), "--extra-args", "--dry --dry-duration 30",
+                        "--reuse-replies"], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:] + r.stdout[-500:]
+    d = out / "dry"
+    return (np.load(d / "pubs.npy"), np.load(d / "raw/dry.npy"), np.load(d / "raw/stream.npy"),
+            json.loads((d / "node_summary.json").read_text()))
+
+
+def test_dry_mode_sends_no_command_and_streams_at_50_hz(tmp_path):
+    pubs, dry, st, s = dry_run(tmp_path)
+    kind = pubs[:, 0]
+    assert int(np.sum(kind == 3)) == 0                                   # no vehicle_command, over the whole tape
+    sp = pubs[kind == 1]
+    assert len(sp) == int(np.sum(kind == 2)) and np.all(sp[:, 2] == 0)  # timestamp 0: PX4 stamps the reception
+    assert np.array_equal(sp[:, 16], np.arange(1, len(sp) + 1))         # the sequence number in yawspeed
+    ocm = pubs[kind == 2]
+    assert np.all(ocm[:, 2] == 0) and np.all(ocm[:, 3] == 1) and np.all(ocm[:, 8:10] == 0)   # position on; no thrust
+    bits = ocm[:, 4] + 2 * ocm[:, 5] + 4 * ocm[:, 6] + 8 * ocm[:, 7]   # and direct_actuator; the sequence modulo 16
+    assert np.array_equal(bits, np.arange(1, len(ocm) + 1) % 16)
+    t = st[:, 0]
+    assert abs((len(t) - 1) / (t[-1] - t[0]) - 50.0) < 0.5 and set(st[:, 2].astype(int)) == {7}   # phase "dry"
+    assert s["result"] == {"outcome": "complete", "reason": "dry run: 30.0 s"} and len(dry) >= 590
+    assert any(e["event"].startswith("DRY MODE") for e in s["events"]) and dry[:, 2].sum() == 0   # real-state ticks
+
+
+def test_dry_mode_without_a_position_uses_the_fixed_hover_state(tmp_path):
+    pubs, dry, st, s = dry_run(tmp_path, "--gap", "odom:-60:200", "--gap", "lpos:-60:200")   # no odometry at all
+    assert int(np.sum(pubs[:, 0] == 3)) == 0 and len(dry) >= 590 and np.all(dry[:, 2] == 1)   # every tick labelled
+    assert s["result"]["outcome"] == "complete"

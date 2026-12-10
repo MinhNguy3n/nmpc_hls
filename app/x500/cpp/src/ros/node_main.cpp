@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -139,16 +140,19 @@ class Arena : public rclcpp::Node, public Env, public Out {
           s.arming_state = m.arming_state;
           s.failsafe = m.failsafe;
           s.pre_flight_checks_pass = m.pre_flight_checks_pass;
+          s.system_id = m.system_id;
+          s.component_id = m.component_id;
+          s.timestamp = m.timestamp;
           core_.on_status(s);
         }));
     sub_land_ = create_subscription<VehicleLandDetected>(
         topic<VehicleLandDetected>("/fmu/out/vehicle_land_detected"), q,
         wrap<VehicleLandDetected>("sub " + topic<VehicleLandDetected>("/fmu/out/vehicle_land_detected"),
-                                  [this](const VehicleLandDetected& m) { core_.on_land(m.landed); }));
+                                  [this](const VehicleLandDetected& m) { core_.on_land(m.landed, m.timestamp); }));
     sub_fs_ = create_subscription<FailsafeFlags>(
         topic<FailsafeFlags>("/fmu/out/failsafe_flags"), q,
         wrap<FailsafeFlags>("sub " + topic<FailsafeFlags>("/fmu/out/failsafe_flags"), [this](const FailsafeFlags& m) {
-          core_.on_fs(m.offboard_control_signal_lost, m.local_position_invalid);
+          core_.on_fs(m.offboard_control_signal_lost, m.local_position_invalid, m.timestamp);
         }));
     sub_mocap_ = create_subscription<geometry_msgs::msg::PoseStamped>(
         "/x500/mocap_pose", rclcpp::QoS(50),
@@ -185,7 +189,15 @@ class Arena : public rclcpp::Node, public Env, public Out {
           }));
     pub_ocm_ = create_publisher<OffboardControlMode>(topic<OffboardControlMode>("/fmu/in/offboard_control_mode"), q);
     pub_sp_ = create_publisher<TrajectorySetpoint>(topic<TrajectorySetpoint>("/fmu/in/trajectory_setpoint"), q);
-    pub_cmd_ = create_publisher<VehicleCommand>(topic<VehicleCommand>("/fmu/in/vehicle_command"), q);
+    // go-step4-readiness 3.2: in dry mode the vehicle_command publisher does not exist (structurally no command)
+    if (cfg_.dry)
+      RCLCPP_WARN(get_logger(), "DRY MODE (step 4): no vehicle_command publisher is created; no arming, no Offboard "
+                                "request; setpoints stream at 50 Hz (timestamp 0, a sequence number in yawspeed and, modulo 16, "
+                                "in offboard_control_mode flags); "
+                                "the supervisor is logged, not enforced; the run ends after %.0f s",
+                  cfg_.dry_duration);
+    else
+      pub_cmd_ = create_publisher<VehicleCommand>(topic<VehicleCommand>("/fmu/in/vehicle_command"), q);
     // the HIL link (connected before the node: the config line and the model check)
     {
       std::istringstream is(link_.config_line);
@@ -260,6 +272,7 @@ class Arena : public rclcpp::Node, public Env, public Out {
     m.yaw = s.yaw;
     m.yawspeed = s.yawspeed;
     pub_sp_->publish(m);
+    n_out_[0].fetch_add(1, std::memory_order_relaxed);
   }
   void offboard_mode(const OcmMsg& o) override {
     OffboardControlMode m;
@@ -272,8 +285,10 @@ class Arena : public rclcpp::Node, public Env, public Out {
     m.thrust_and_torque = o.thrust_and_torque;
     m.direct_actuator = o.direct_actuator;
     pub_ocm_->publish(m);
+    n_out_[1].fetch_add(1, std::memory_order_relaxed);
   }
   void command(const CommandMsg& c) override {
+    if (!pub_cmd_) throw std::logic_error("no vehicle_command publisher (dry mode)");
     VehicleCommand m;
     m.timestamp = c.timestamp;
     m.command = c.command;
@@ -285,6 +300,7 @@ class Arena : public rclcpp::Node, public Env, public Out {
     m.source_component = c.source_component;
     m.from_external = c.from_external;
     pub_cmd_->publish(m);
+    n_out_[2].fetch_add(1, std::memory_order_relaxed);
   }
 
   NodeCore& core() { return core_; }
@@ -311,6 +327,14 @@ class Arena : public rclcpp::Node, public Env, public Out {
     std::vector<Log*> ls = core_.logs();
     ls.push_back(&L_spans_);
     writer_ = std::make_unique<LogWriter>(out + "/raw", ls, 1.0, [this](std::string& o) { core_.drain_events(o); });
+    // go-step4-readiness 3.3: per flush (1 s) the cumulative message counts per input kind and per output
+    std::string hdr = "t_mono";
+    for (const auto& k : kinds_) hdr += "," + k;
+    hdr += ",out trajectory_setpoint,out offboard_control_mode,out vehicle_command";
+    writer_->set_counts(hdr, [this](std::string& row) {
+      for (size_t i = 0; i < kinds_.size(); i++) row += "," + std::to_string(n_in_[i].load(std::memory_order_relaxed));
+      for (auto& c : n_out_) row += "," + std::to_string(c.load(std::memory_order_relaxed));
+    });
     std::ofstream kf(out + "/raw/cbspans_kinds.txt");
     for (const auto& k : kinds_) kf << k << "\n";
     writer_->start();
@@ -388,6 +412,7 @@ class Arena : public rclcpp::Node, public Env, public Out {
     return [this, kid, f](const typename M::SharedPtr m) {
       const double t0 = mono_s(), c0 = clk(CLOCK_THREAD_CPUTIME_ID);
       core_.callback_mark();
+      n_in_[static_cast<size_t>(kid)].fetch_add(1, std::memory_order_relaxed);
       f(*m);
       L_spans_.add({t0, mono_s(), kid, clk(CLOCK_THREAD_CPUTIME_ID) - c0});
     };
@@ -399,6 +424,7 @@ class Arena : public rclcpp::Node, public Env, public Out {
     return [this, kid, f]() {
       const double t0 = mono_s(), c0 = clk(CLOCK_THREAD_CPUTIME_ID);
       core_.callback_mark();
+      n_in_[static_cast<size_t>(kid)].fetch_add(1, std::memory_order_relaxed);
       f();
       L_spans_.add({t0, mono_s(), kid, clk(CLOCK_THREAD_CPUTIME_ID) - c0});
     };
@@ -441,6 +467,8 @@ class Arena : public rclcpp::Node, public Env, public Out {
   NodeCore core_;
   Log L_spans_;
   std::vector<std::string> kinds_;
+  std::array<std::atomic<uint64_t>, 32> n_in_{};   // per callback kind (go-step4-readiness 3.3: rates per second)
+  std::array<std::atomic<uint64_t>, 3> n_out_{};   // trajectory_setpoint, offboard_control_mode, vehicle_command
   std::unique_ptr<LogWriter> writer_;
   std::map<std::string, std::map<std::string, std::pair<bool, long>>> idle0_;
   double idle0_t_ = 0;

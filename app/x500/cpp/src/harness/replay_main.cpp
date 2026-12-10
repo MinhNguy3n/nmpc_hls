@@ -118,9 +118,14 @@ int main(int argc, char** argv) {
     std::cerr << "usage: x500_replay TAPE OUT [--points-dir DIR]\n";
     return 2;
   }
-  std::string points_dir = X500_POINTS_DIR;
-  for (int i = 3; i + 1 < argc; i++)
-    if (std::string(argv[i]) == "--points-dir") points_dir = argv[i + 1];
+  std::string points_dir = X500_POINTS_DIR, extra_args;
+  bool reuse_replies = false;  // (go-step4-readiness 3.2) a tick beyond the recorded replies gets the last one
+  for (int i = 3; i < argc; i++) {
+    const std::string s = argv[i];
+    if (s == "--points-dir" && i + 1 < argc) points_dir = argv[++i];
+    else if (s == "--extra-args" && i + 1 < argc) extra_args = argv[++i];
+    else if (s == "--reuse-replies") reuse_replies = true;
+  }
   const std::string out = argv[2];
   mkdir(out.c_str(), 0755);
   mkdir((out + "/raw").c_str(), 0755);
@@ -170,6 +175,11 @@ int main(int argc, char** argv) {
       return 2;
     }
   }
+  {
+    std::istringstream es(extra_args);
+    std::string w;
+    while (es >> w) args.push_back(w);
+  }
   Config cfg = parse_args(args, /*allow_drawn=*/true);
   cfg.point = load_point(points_dir + "/" + cfg.px4cl_point + ".json");
   TapeEnv env;
@@ -177,7 +187,8 @@ int main(int argc, char** argv) {
   pubs.env = &env;
   TapeLink link;
   FixedCharge fixed(cfg.charge_fixed.value_or(0.0));
-  ChargeSource& ch = charges.v.empty() ? static_cast<ChargeSource&>(fixed) : charges;
+  // a fixed charge: the node's own (the tape's draws are that constant); a drawn one (node_replay's defaults): the tape's
+  ChargeSource& ch = (cfg.charge_fixed || charges.v.empty()) ? static_cast<ChargeSource&>(fixed) : charges;
   std::vector<Job> posted;
   NodeCore node(cfg, env, pubs, link, ch, [&](Job j) { posted.push_back(std::move(j)); });
   // the HIL link's config line and the node's init event (arena_node: "HIL: solver ...")
@@ -252,7 +263,8 @@ int main(int argc, char** argv) {
         node.callback_mark();
         node.tick();
         for (const Job& j : posted) {
-          const auto it = replies.find(j.k);
+          auto it = replies.find(j.k);
+          if (it == replies.end() && reuse_replies && !replies.empty()) it = std::prev(replies.end());
           if (it == replies.end()) throw std::runtime_error("no reply for k " + std::to_string(j.k));
           Reply rep;
           if (it->second == "TIMEOUT") {  // the stub withheld it: the read timed out (cpp_tape --timeout-ks)
@@ -286,6 +298,8 @@ int main(int argc, char** argv) {
         s.arming_state = static_cast<long>(r.get<int64_t>());
         s.failsafe = r.get<uint8_t>() != 0;
         s.pre_flight_checks_pass = r.get<uint8_t>() != 0;
+        s.system_id = r.get<uint8_t>();
+        s.component_id = r.get<uint8_t>();
         node.callback_mark();
         node.on_status(s);
         break;

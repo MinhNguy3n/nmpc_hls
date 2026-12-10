@@ -1,0 +1,6 @@
+# go-step4-readiness 3.2 (2026-12-10): one --dry run of the C++ node against PX4 SITL (uXRCE over UDP), 120 s of sim
+# time: PX4 must stay disarmed and never Offboard (vehicle_status), the logs complete, analyze_step4.py runs on them.
+# s4dry2 (2026-12-10): the build before the offboard_control_mode sequence flags; s4dry3: with them.
+# Run with NODE_IMPL=cpp CPP_SOLVER=8 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+s4dry3 c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_dry

@@ -31,7 +31,7 @@ import link_stress as LS  # noqa: E402
 import state_bridge as B  # noqa: E402
 
 LOGS = ("stream", "ticks", "status", "fs", "solves", "tickx", "lpos", "timesync", "mocap", "stages", "hil", "gt",
-        "uplink")
+        "uplink", "rx", "dry")   # rx, dry: go-step4-readiness 3.3 / 3.2
 LABEL_BASE = "SITL, model {model} (see app/x500/params/ for its source), PX4CL point {point}"
 
 
@@ -104,6 +104,16 @@ def rebuilt_summary(raw: Path, logs: dict) -> dict:
         "net_contacts": {"n_samples": sum(n.startswith("NET CONTACT") for n in names), "first": None},
         "gaps": {}, "first_callback_wall": None, "rss_points": {},
         "args": json.loads((raw / "args.json").read_text()) if (raw / "args.json").exists() else []}
+
+
+def dds_errors(run: Path) -> dict | None:
+    f = run / "arena.log"
+    if not f.exists():
+        return None
+    txt = f.read_text(errors="replace").splitlines()
+    pats = ("sequence size exceeds", "RTPS_MSG_IN Error", "RTPS_PDP Error", "deserializ", "Gid")
+    hits = [ln for ln in txt if any(p in ln for p in pats)]
+    return {"n": len(hits), "first": hits[0][:200] if hits else None, "patterns": list(pats)}
 
 
 def _st(x):
@@ -195,6 +205,9 @@ def convert(run: Path) -> dict:
         "events": s["events"], "active_t0": s["active_t0"], "net_contacts": s["net_contacts"], "gt_off": a["gt_off"],
         "summary_rebuilt": s.get("rebuilt"), "node_error": s.get("error"), "logs": s.get("logs"),
         "writer": s.get("writer"),
+        # (go-step4-readiness 3.5) Fast DDS's decode/discovery errors in the node's log: a stray participant (e.g. a
+        # Jazzy one on the Humble vehicle domain: the Gid size mismatch) shows here
+        "dds_decode_errors": dds_errors(run),
         "clock_topic": "/clock",
         "diag_config": {"label": "go-rtt-diagnostic-session 3.3: the run's timing configuration",
                         "switch_interval_s": None, "time_source": "system" if a["system_time"] else "sim (/clock)",

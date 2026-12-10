@@ -11,7 +11,8 @@
 # NODE_IMPL=cpp CPP_SOLVER=W (env, 2026-12-09, go-cpp-node 2.3): the C++ node with a PC-side link server (arena_session.sh).
 # Before each run: wait until (1) no container named nmpc-px4 exists at all (also one still being removed) and
 # (2) no Vivado/Vitis/xsim/csim process runs (bracketed patterns: they cannot match this script or pgrep itself).
-# A run whose folder already holds arena.json is skipped (resume). A run that produced no arena.json (refused before
+# A run whose folder already holds arena.json is skipped (resume) -- only with RESUME=1; without it the batch refuses
+# to start when any of its stage/tag names has runs already (2026-12-10). A run that produced no arena.json (refused before
 # start) is retried after the wait, up to 3 times; every attempt is logged.
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -30,6 +31,16 @@ wait_clear() {
   done
 }
 
+# (2026-12-10, go-step4-readiness 1) a stage name in use: refuse the whole batch unless RESUME=1 (then the runs with an
+# arena.json are skipped, as before). The 12-07 diagnostic "hilkC" made a later block skip its R1 seed 6 silently.
+if [ "${RESUME:-0}" != 1 ]; then
+  USED=$(grep -vE '^\s*(#|$)' "$SPEC" | while read -r ST TG _; do ls -d "$LOGS/${ST}_${TG}"_*/arena.json 2>/dev/null; done)
+  if [ -n "$USED" ]; then
+    echo "REFUSED: runs of these stage/tag names exist already (pick an unused stage name, or RESUME=1 to continue):"
+    echo "$USED" | sed 's|/arena.json||' | head -20
+    exit 5
+  fi
+fi
 grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHTS REFSTART STATEEST EXTRA; do
   WEIGHTS=${WEIGHTS:-1}
   NODE_ARGS=""
@@ -52,7 +63,7 @@ grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHT
       exit 4
     fi
     echo "=== $(date +%H:%M:%S) $STAGE $TAG mode $MODE ref $REF seed $SEED lead $LEAD (attempt $attempt)"
-    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} NODE_IMPL=${NODE_IMPL:-python} CPP_SOLVER=${CPP_SOLVER:-} RECORD_CAMS=${RECORD_CAMS:-0} GPU=${GPU:-0} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
+    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} NODE_IMPL=${NODE_IMPL:-python} CPP_SOLVER=${CPP_SOLVER:-} RECORD_CAMS=${RECORD_CAMS:-0} GPU=${GPU:-0} PX4_SYSID=${PX4_SYSID:-} CPP_NODE_BIN=${CPP_NODE_BIN:-} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
       | grep -E "done:|exit code|already running|job is running|not found" | cut -c1-240
     if ls -d "$LOGS/${STAGE}_${TAG}"_*/arena.json >/dev/null 2>&1; then break; fi
     echo "    no arena.json: not started or aborted; retrying after the wait"

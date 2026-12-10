@@ -61,11 +61,19 @@ LogWriter::LogWriter(std::string dir, std::vector<Log*> logs, double interval_s,
   if (th_) std::fprintf(th_, "t_mono,tid,name,utime_ticks,stime_ticks,clk_tck\n");
 }
 
+void LogWriter::set_counts(const std::string& header, std::function<void(std::string&)> row) {
+  std::lock_guard<std::mutex> fg(flush_m_);
+  cn_ = std::fopen((dir_ + "/counts.csv").c_str(), "wb");
+  if (cn_) std::fprintf(cn_, "%s\n", header.c_str());
+  counts_ = std::move(row);
+}
+
 LogWriter::~LogWriter() {
   stop();
   for (FILE* f : files_)
     if (f) std::fclose(f);
   if (ev_) std::fclose(ev_);
+  if (cn_) std::fclose(cn_);
   if (th_) std::fclose(th_);
 }
 
@@ -149,7 +157,15 @@ void LogWriter::flush() {
       std::fflush(f);
       fdatasync(fileno(f));
     }
-  for (FILE* f : {ev_, th_})
+  if (cn_ && counts_) {
+    std::string row;
+    char b[32];
+    std::snprintf(b, sizeof b, "%.6f", t0);
+    row = b;
+    counts_(row);
+    std::fprintf(cn_, "%s\n", row.c_str());
+  }
+  for (FILE* f : {ev_, th_, cn_})
     if (f) {
       std::fflush(f);
       fdatasync(fileno(f));

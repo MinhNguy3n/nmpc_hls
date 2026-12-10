@@ -651,8 +651,17 @@ def run(a) -> int:
                     gc.enable()
 
         def cmd(self, c, p1=0.0, p2=0.0):
+            # (2026-12-10, go-step4-readiness 3.1) addressed to the vehicle's own system and component, from its
+            # vehicle_status (the 6C runs MAV_SYS_ID 2: a command to system 1 would be ignored); none before a status
+            st = self.status
+            if st is None:
+                return
+            tgt = (int(st.system_id), int(st.component_id))
+            if tgt != getattr(self, "cmd_target", None):
+                self.cmd_target = tgt
+                self.event(f"vehicle_command target system {tgt[0]} component {tgt[1]} (from vehicle_status)")
             ts = self.state.t_us if self.state is not None else 0
-            self.pub_cmd.publish(I.vehicle_command(self.VC, c, ts, p1, p2))
+            self.pub_cmd.publish(I.vehicle_command(self.VC, c, ts, p1, p2, *tgt))
 
         def send(self, p_enu, v_enu, yaw_enu, source, a_enu=None):
             if a.lean_callbacks and self.q_up is None:

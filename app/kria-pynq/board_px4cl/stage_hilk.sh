@@ -4,7 +4,8 @@
 # Copies the board-side node (app/x500/sitl/arena_node.py and the modules it imports, the x500_est_h0 point, the charge
 # sample files), quadrotor.py, hil_link.py and the HIL-K runner scripts to ~/x500_hil/hilk/app on the KV260; since
 # 2026-12-09 also the C++ node's sources (app/x500/cpp), its identity tools and cpp_board_check.sh (go-cpp-node 2.4). The solve
-# server and overlays (~/x500_hil, stage_px4cl.sh) are not touched. Starts nothing on the board.
+# server and overlays (~/x500_hil, stage_px4cl.sh) are not touched. Since 2026-12-10 also step4_board.sh and
+# fastdds_localhost.xml (go-step4-readiness; docs/x500/step4_procedure.md). Starts nothing on the board.
 set -euo pipefail
 K=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 X=$(cd "$K/../x500" && pwd)
@@ -30,6 +31,7 @@ for f in $FILES_X; do cp "$X/$f" "$T/app/x500/$f"; done
 cp "$K/quadrotor.py" "$T/app/kria-pynq/"
 cp "$K/board_px4cl/hilk_runner.py" "$K/board_px4cl/hilk_start.sh" "$K/board_px4cl/hilk_check.sh" \
    "$K/board_px4cl/replay_board.sh" "$K/board_px4cl/bench_board.sh" "$K/board_px4cl/cpp_board_check.sh" "$K/board_px4cl/cpp_session_a.sh" \
+   "$K/board_px4cl/step4_board.sh" "$K/board_px4cl/fastdds_localhost.xml" \
    "$T/app/kria-pynq/board_px4cl/"
 # (go-cpp-node 2.4) the C++ node's sources, for the next go's board build (nothing is built or started here)
 (cd "$X" && find cpp -type f \( -name '*.hpp' -o -name '*.cpp' -o -name CMakeLists.txt -o -name package.xml \)) |

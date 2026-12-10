@@ -11,7 +11,7 @@
 
 namespace x500 {
 
-const char* const PHASES[7] = {"preflight", "takeoff", "hover_start", "active", "hold_end", "land", "done"};
+const char* const PHASES[8] = {"preflight", "takeoff", "hover_start", "active", "hold_end", "land", "done", "dry"};
 static const double NAN3[3] = {NAN, NAN, NAN};
 
 // ------------------------------------------------------------------------------------------------ configuration
@@ -73,6 +73,8 @@ Config parse_args(const std::vector<std::string>& in, bool allow_drawn) {
     else if (f == "--charge-fixed") c.charge_fixed = to_f(val());
     else if (f == "--no-tick-logs") c.tick_logs = false;
     else if (f == "--test-throw-at-tick") c.test_throw_at_tick = to_i(val());  // TEST ONLY: the crash path
+    else if (f == "--dry") c.dry = true;                                      // go-step4-readiness 3.2
+    else if (f == "--dry-duration") c.dry_duration = to_f(val());
     else if (f == "--gc-pause-active") {
       c.gc_pause_active = true;
       c.ignored.push_back(f);
@@ -158,6 +160,8 @@ NodeCore::NodeCore(const Config& cfg, Env& env, Out& out, Link& link, ChargeSour
   L_hil.init("hil", 8, rows(40), b);
   L_gt.init("gt", 8, rows(500), b);
   L_uplink.init("uplink", 2, rows(1), b);
+  L_rx.init("rx", 4, rows(60), b);
+  L_dry.init("dry", 7, rows(40), b);
   // start_pose: ref_at(ref, 0).p, .yaw
   const V3 p0 = ref::ref_p(r2_, 0.0);
   for (int i = 0; i < 3; i++) p_start_[i] = p0[i];
@@ -183,12 +187,12 @@ NodeCore::NodeCore(const Config& cfg, Env& env, Out& out, Link& link, ChargeSour
 }
 
 std::vector<Log*> NodeCore::logs() {
-  return {&L_odom_raw, &L_stream, &L_ticks, &L_status, &L_fs,     &L_solves, &L_tickx,
-          &L_lpos,     &L_timesync, &L_mocap, &L_stages, &L_hil, &L_gt,     &L_uplink};
+  return {&L_odom_raw, &L_stream, &L_ticks, &L_status, &L_fs,     &L_solves, &L_tickx, &L_lpos,
+          &L_timesync, &L_mocap,  &L_stages, &L_hil,   &L_gt, &L_uplink, &L_rx,     &L_dry};
 }
 
 int NodeCore::phase_index() const {
-  for (int i = 0; i < 7; i++)
+  for (int i = 0; i < 8; i++)
     if (phase_ == PHASES[i]) return i;
   return -1;
 }
@@ -241,20 +245,26 @@ void NodeCore::on_lpos(const LposIn& m) {
 }
 
 void NodeCore::on_timesync(const TimesyncIn& m) {
+  L_rx.add({env_.now(), env_.mono(), 4.0, m.timestamp * 1e-6});
   L_timesync.add({env_.now(), m.timestamp * 1e-6, m.remote_timestamp * 1e-6, m.observed_offset * 1e-6,
                   m.estimated_offset * 1e-6, m.round_trip_time * 1e-6});
 }
 
 void NodeCore::on_status(const StatusIn& m) {
+  L_rx.add({env_.now(), env_.mono(), 1.0, static_cast<double>(m.timestamp) * 1e-6});
   if (!status_ || m.nav_state != status_->nav_state || m.arming_state != status_->arming_state)
     L_status.add({env_.now(), static_cast<double>(m.nav_state), static_cast<double>(m.arming_state),
                   m.failsafe ? 1.0 : 0.0});
   status_ = m;
 }
 
-void NodeCore::on_land(bool landed) { landed_ = landed; }
+void NodeCore::on_land(bool landed, uint64_t ts) {
+  L_rx.add({env_.now(), env_.mono(), 2.0, static_cast<double>(ts) * 1e-6});
+  landed_ = landed;
+}
 
-void NodeCore::on_fs(bool lost, bool lpi) {
+void NodeCore::on_fs(bool lost, bool lpi, uint64_t ts) {
+  L_rx.add({env_.now(), env_.mono(), 3.0, static_cast<double>(ts) * 1e-6});
   if (!fs_offboard_lost_ || lost != *fs_offboard_lost_)
     L_fs.add({env_.now(), lost ? 1.0 : 0.0, lpi ? 1.0 : 0.0});
   fs_offboard_lost_ = lost;
@@ -317,7 +327,18 @@ void NodeCore::set_phase(const std::string& ph) {
 }
 
 void NodeCore::cmd(int c, double p1, double p2) {
+  if (c_.dry) throw std::logic_error("dry mode: no vehicle_command may be sent");  // (never reached: no caller in dry)
+  // go-step4-readiness 3.1: addressed to the vehicle's own system and component (vehicle_status); none before a status
+  if (!status_) return;
+  if (status_->system_id != cmd_target_sys_ || status_->component_id != cmd_target_comp_) {
+    cmd_target_sys_ = status_->system_id;
+    cmd_target_comp_ = status_->component_id;
+    event("vehicle_command target system " + std::to_string(cmd_target_sys_) + " component " +
+          std::to_string(cmd_target_comp_) + " (from vehicle_status)");
+  }
   CommandMsg m;
+  m.target_system = static_cast<uint8_t>(status_->system_id);
+  m.target_component = static_cast<uint8_t>(status_->component_id);
   m.timestamp = state_ ? state_->t_us : 0;
   m.command = static_cast<uint32_t>(c);
   m.param1 = static_cast<float>(p1);
@@ -344,6 +365,19 @@ void NodeCore::send(const double p_enu[3], const double* v_enu, double yaw_enu, 
   }
   s.yaw = static_cast<float>(y);
   s.yawspeed = NAN;
+  if (c_.dry) {  // go-step4-readiness 3.4: PX4 stamps a 0 timestamp with its receive time; yawspeed carries a sequence
+    o.timestamp = 0;  // number (PX4 ignores both outside Offboard, which dry mode never requests): each ULog sample of
+    s.timestamp = 0;  // trajectory_setpoint is matched to its send exactly
+    s.yawspeed = static_cast<float>(++dry_seq_);
+    // PX4's own flight-mode manager also publishes trajectory_setpoint outside Offboard, so the ULog rarely holds the
+    // node's; offboard_control_mode has no other publisher. Its low four bits carry the sequence modulo 16 in the
+    // flags after `position`, which stays true: PX4 reads them only if position is false (control_mode.cpp, an
+    // if-else chain; offboardCheck.cpp: availability is any flag), so the flags change nothing in PX4.
+    o.velocity = (dry_seq_ & 1u) != 0;
+    o.acceleration = (dry_seq_ & 2u) != 0;
+    o.attitude = (dry_seq_ & 4u) != 0;
+    o.body_rate = (dry_seq_ & 8u) != 0;
+  }
   out_.offboard_mode(o);
   out_.setpoint(s);
   for (int i = 0; i < 3; i++) {
@@ -381,6 +415,8 @@ void NodeCore::replay_go_active(const std::vector<std::vector<double>>& stream0,
   st.arming_state = ARMING_STATE_ARMED;
   st.failsafe = false;
   st.pre_flight_checks_pass = true;
+  st.system_id = 1;
+  st.component_id = 1;
   on_status(st);
   landed_ = false;
   set_phase("active");
@@ -450,6 +486,10 @@ bool NodeCore::n2b_x_pred(double t_meas, double t_apply, const double psp[3], X1
 }
 
 void NodeCore::tick() {
+  if (c_.dry) {
+    tick_dry();
+    return;
+  }
   const double m_tick0 = env_.mono();
   if (phase_ != "active" || sup_.failed || !state_ || !state_->valid) return;
   const double c0 = env_.thread_cpu(), w0_ = env_.perf();
@@ -695,6 +735,10 @@ std::optional<std::string> NodeCore::hil_setpoint(double now, double p[3], doubl
 
 // ------------------------------------------------------------------------------------------------ the 50 Hz stream
 void NodeCore::stream() {
+  if (c_.dry) {
+    stream_dry();
+    return;
+  }
   const double now = env_.now();
   const StatusIn* st = status_ ? &*status_ : nullptr;
   if (phase_ == "done") return;
@@ -830,6 +874,202 @@ void NodeCore::stream() {
   if (phase_ == "hold_end") {
     send(end_p_, Z3, end_yaw_, 0);
     if (now - *phase_t0_ >= HOLD_END_S) set_phase("land");
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ dry mode (step 4)
+// go-step4-readiness 3.2. The real tick (N2b, the request, the solve, the plan) on whatever state arrives; when the
+// state is invalid or stale (indoors without mocap EKF2 has no horizontal position) the request is built from a fixed
+// hover state at the reference start (the PSO solve's cost does not depend on its input: the timing stays valid) and
+// the tick is labelled in the dry log. The reference repeats (its time modulo its duration). No supervisor action.
+void NodeCore::tick_dry() {
+  const double m_tick0 = env_.mono();
+  if (phase_ != "dry" || !active_t0_) return;
+  const double c0 = env_.thread_cpu(), w0_ = env_.perf();
+  const double now = env_.now();
+  k_ += 1;
+  const long k = k_;
+  const bool valid = state_ && state_->valid;
+  const double t_meas = state_ ? static_cast<double>(state_->t_sample_us) * 1e-6 : NAN;
+  const double odom_age = state_ ? now - t_meas : INFINITY;
+  const double acc_age = acc_buf_.empty() ? INFINITY : now - acc_buf_.back().t;
+  bool stale_o, stale_a, trip;
+  stale_.update(odom_age, acc_age, n2b_, stale_o, stale_a, trip);
+  if (trip && !sup_.failed)
+    sup_.fail(now, "stale", std::to_string(stale_.run) + " consecutive stale ticks (dry: logged, not enforced)");
+  const bool fixed = !valid || stale_o || vhist_.empty();
+  const auto ch = charge_.draw();
+  const double charge_s = ch.first, charge = ch.second, c_up = T_HOST_PX4;
+  const double t_apply = now + charge;
+  Job job;
+  X12& xm = job.x_meas;
+  X12 xp;
+  double n2b_wall = 0.0;
+  if (fixed) {  // the fixed hover state at the reference start: p = p_sp = p_start, v = a = 0
+    for (int i = 0; i < 3; i++) {
+      xm[i] = p_start_[i];
+      xm[3 + i] = 0.0;
+      xm[6 + i] = 0.0;
+      xm[9 + i] = p_start_[i];
+    }
+    xp = xm;
+  } else {  // as tick()
+    double t_old = vhist_.front().t;
+    const double* v_old = vhist_.front().v;
+    for (const auto& h : vhist_)
+      if (h.t >= t_meas - 0.08) {
+        t_old = h.t;
+        v_old = h.v;
+        break;
+      }
+    double acc[3] = {0.0, 0.0, 0.0};
+    if (t_meas > t_old) {
+      const double d = py_max(t_meas - t_old, 1e-3);
+      for (int i = 0; i < 3; i++) acc[i] = (state_->vel[i] - v_old[i]) / d;
+    }
+    std::shared_ptr<const Plan> cur;
+    {
+      std::lock_guard<std::mutex> g(lock_);
+      long best = 0;
+      bool any = false;
+      for (const auto& kv : plans_) {
+        auto e = expected_.find(kv.first);
+        const double ex = e == expected_.end() ? 1e9 : e->second;
+        if (ex <= t_apply) {
+          if (!any || kv.first > best) best = kv.first;
+          any = true;
+        }
+      }
+      if (any) cur = plans_[best].first;
+    }
+    double psp[3];
+    if (cur) {
+      double v_[3];
+      cur->setpoint(t_apply, psp, v_);
+    } else {
+      for (int i = 0; i < 3; i++) psp[i] = last_sp_p_[i] + last_sp_v_[i] * (t_apply - now);
+    }
+    const double dt = t_apply - t_meas;
+    for (int i = 0; i < 3; i++) {
+      xm[i] = state_->pos[i];
+      xm[3 + i] = state_->vel[i];
+      xm[9 + i] = psp[i];
+    }
+    xm[6] = acc[0];
+    xm[7] = acc[1];
+    xm[8] = 0.0;
+    for (int i = 0; i < 3; i++) {
+      xp[i] = xm[i] + xm[3 + i] * dt;
+      xp[3 + i] = xm[3 + i] + xm[6 + i] * dt;
+      xp[6 + i] = xm[6 + i];
+      xp[9 + i] = psp[i];
+    }
+    if (n2b_ && !stale_a) {
+      const double w_ = env_.perf();
+      X12 xn;
+      const bool okn = n2b_x_pred(t_meas, t_apply, psp, xn);
+      n2b_wall = env_.perf() - w_;
+      if (okn) {
+        xp = xn;
+        n2b_used_ += 1;
+      } else {
+        n2b_fallback_ += 1;
+      }
+    } else if (n2b_) {
+      n2b_fallback_ += 1;
+    }
+  }
+  const double tr = std::fmod(t_apply - *active_t0_, ref::DURATION);  // the reference repeats
+  job.xref.assign(NH * 12, 0.0);
+  for (int i = 0; i < NH; i++) {
+    const V3 p = ref::ref_p(r2_, tr + (i + 1) * TS);
+    for (int j = 0; j < 3; j++) job.xref[i * 12 + j] = p[j];
+  }
+  L_dry.add({static_cast<double>(k), now, fixed ? 1.0 : 0.0, valid ? 1.0 : 0.0, odom_age, acc_age, t_meas});
+  bool busy;
+  {
+    std::lock_guard<std::mutex> g(lock_);
+    expected_[k] = t_apply;
+    busy = !inflight_.empty();
+    if (!busy) {
+      inflight_.insert(k);
+      std::copy(seq_.u_curr, seq_.u_curr + NU, job.u_curr);
+      std::copy(seq_.warm, seq_.warm + NH * NU, job.warm);
+    }
+  }
+  if (busy) {
+    overruns_ += 1;
+    return;
+  }
+  job.k = k;
+  job.t_tick = now;
+  job.t_meas = fixed ? now : t_meas;
+  job.charge_solve = charge_s;
+  job.charge = charge;
+  job.t_apply = t_apply;
+  job.x_pred = xp;
+  job.m_tick0 = m_tick0;
+  job.m_n2b = n2b_wall;
+  job.m_call = env_.mono();
+  const std::string text = request_text(seed_sent_ ? 0 : c_.seed, xp.data(), job.xref.data(), job.u_curr, job.warm);
+  seed_sent_ = true;
+  job.m_sent = env_.mono();
+  link_.send(text);
+  job.m_tick1 = env_.mono();
+  post_(job);
+  if (c_.tick_logs)
+    L_tickx.add({static_cast<double>(k), now, t_meas, odom_age, acc_age, stale_a ? 1.0 : 0.0,
+                 (n2b_ && !stale_a && !fixed) ? 1.0 : 0.0, env_.thread_cpu() - c0, n2b_wall, 0.0, charge_s, c_up,
+                 t_apply - (fixed ? now : t_meas), env_.perf() - w0_});
+}
+
+// The 50 Hz stream in dry mode: the plan in force (or the start point) as in flight, never a command, the supervisor's
+// checks logged, the run ended after --dry-duration through the normal path.
+void NodeCore::stream_dry() {
+  const double now = env_.now();
+  if (phase_ == "done") return;
+  if (phase_ != "dry") {
+    active_t0_ = now;
+    dry_t0_ = now;
+    set_phase("dry");
+    event("DRY MODE: no vehicle_command publisher, no arming, no Offboard request; setpoints stream at 50 Hz with "
+          "timestamp 0 (PX4 stamps reception) and a sequence number in yawspeed and, modulo 16, in "
+          "offboard_control_mode flags; for " + py_repr(c_.dry_duration) +
+          " s");
+  }
+  if (now - *dry_t0_ >= c_.dry_duration) {
+    finish("complete", "dry run: " + py_repr(c_.dry_duration) + " s");
+    return;
+  }
+  const bool valid = state_ && state_->valid;
+  double x9[9];
+  if (state_)
+    for (int i = 0; i < 3; i++) {
+      x9[i] = state_->pos[i];
+      x9[3 + i] = state_->ang[i];
+      x9[6 + i] = state_->vel[i];
+    }
+  const double mocap_age = mocap_capture_ ? now - *mocap_capture_ : INFINITY;
+  const double odom_age = t_odom_recv_ ? now - *t_odom_recv_ : INFINITY;
+  sup_.check_lean(now, "active", valid ? x9 : nullptr, valid, mocap_age, odom_age);  // logged, not enforced
+  if (sup_.failed && !dry_sup_reported_) {
+    dry_sup_reported_ = true;
+    event("supervisor (dry: logged, not enforced): " + sup_.reasons[0]);
+  }
+  static const double Z3[3] = {0, 0, 0};
+  double p[3], v[3], yw;
+  const auto sp = hil_setpoint(now, p, v, yw);
+  if (!sp) {
+    send(p_start_, Z3, yaw_start_, 0);
+  } else if (*sp == "missed") {  // (a deadline stop in flight; here the previous setpoint is held)
+    double pp[3], vv[3];
+    for (int i = 0; i < 3; i++) {
+      pp[i] = last_sp_p_[i];
+      vv[i] = last_sp_v_[i];
+    }
+    send(pp, vv, ref::ref_yaw(std::fmod(now - *active_t0_, ref::DURATION)), 2);
+  } else {
+    send(p, v, ref::ref_yaw(std::fmod(now - *active_t0_, ref::DURATION)), 1);
   }
 }
 

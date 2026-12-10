@@ -399,6 +399,68 @@ The writer itself used 0.1 s of CPU over the run; its longest flush took 26 ms, 
 
 These are demo runs, not part of the evaluation.
 
+**The first recording attempt was refused.** Without the decode check (`HILK_CHECK=0`), the run command reached the board right after the camera spawn, and the board's runner refused all six attempts with "sim time is not advancing on /clock", although the PC received `/clock` throughout. The same run without cameras was accepted; with `HILK_CHECK=15` both recorded runs were accepted and completed. The cause was not chased (the vehicle has no `/clock`). `specs/rec_hilk.txt` says that `HILK_CHECK=15` is required with cameras.
+
+### 4.7 go-step4-readiness (2026-12-10; desk and PC only)
+**The command target (§3.1).**
+- **The change:** both nodes take `target_system` and `target_component` from `vehicle_status` (`system_id`, `component_id`). They send no command before a status arrives, and they log the target once, plus on every change.
+- **Why:** the 6C has `MAV_SYS_ID` = 2. PX4's Commander rejects a command whose target is neither its `system_id` nor 0, so a node hard-coded to system 1 could never arm it.
+- **Identity:** unchanged on all 19 cases (PC native and the Jazzy image), plus a new perturbed case, `pert_sysid2` (a tape whose status carries system 2).
+- **SITL check, PX4 with `MAV_SYS_ID` = 2:**
+  - `s4sysid2_old`, the 4a76e9d build: refused ("not armed in Offboard within 60 s"; status stayed nav 4, disarmed);
+  - `s4sysid2_new`, the new build: logged "target system 2 component 1 (from vehicle_status)", armed, and completed.
+- **A pitfall of the check itself:** Commander reads `MAV_SYS_ID` only in its constructor. The first attempt set the parameter after boot, so the old build still armed, and that attempt is invalid. `arena_session.sh` (`PX4_SYSID`) now restarts Commander after `param set` and records `vehicle_status.system_id` in `px4_sysid.txt`.
+
+**Dry mode (§3.2), `x500_node --dry [--dry-duration S]`:**
+- no `vehicle_command` publisher is created, and `cmd()` throws if reached;
+- setpoints stream at 50 Hz;
+- the real tick runs, with no phase machine (phase "dry");
+- the supervisor is logged, not enforced;
+- with no valid or fresh state, the request is built from a fixed hover state at the reference start, and each such tick is labelled (`dry` log, column 2).
+
+**The up-link markers in dry mode (§3.4).** Every send has timestamp 0, so PX4 stamps it with its receive time. A sequence number goes in two places:
+- **`trajectory_setpoint.yawspeed`:** the full number. PX4's flight-mode manager also publishes that topic outside Offboard, though, so the ULog rarely holds the node's samples (SITL: 13 of 616).
+- **`offboard_control_mode` flags** `velocity`, `acceleration`, `attitude` and `body_rate`: the number modulo 16, with `position` always set. PX4 reads the other flags only when `position` is clear, so they change nothing. Only the DDS input publishes this topic, so this is the primary match.
+
+**SITL dry checks:**
+- **`s4dry2`** (before the `offboard_control_mode` markers):
+  - PX4 stayed disarmed and never in Offboard;
+  - the up-link could not be matched, which is what found the flight-mode-manager issue.
+- **`s4dry3`:**
+  - complete ("dry run: 120.0 s"); status only nav 4, disarmed;
+  - 0 vehicle_commands; 0 DDS decode errors;
+  - the up-link matched in 1201 of 1201 ULog samples, 8 ms (SITL's 4 ms sim-time steps), the same as the 13 exact matches;
+  - `analyze_step4.py` ran.
+- **The stop criterion is not met in SITL, by construction:**
+  - no PL (the cmodel server);
+  - no `timesync_status` (`UXRCE_DDS_SYNCT` = 0 in SITL).
+
+**Solve time against the input** (`sitl/solve_time_input.py`, `~/nmpc_sim/logs/x500_sitl/solve_time_input_20261210.json`):
+- **Structure:** the PSO loop runs `_pso_maxiter` iterations with no early exit (`hls_pso.cpp`), and the other loops have fixed trip counts.
+- **The C model on the PC,** 600 solves per set, interleaved:
+
+  | Set | Median | p99 |
+  |---|---|---|
+  | real states | 6.238 ms | 6.85 ms |
+  | the dry node's fixed hover state | 6.259 ms | 6.78 ms |
+  | extreme states | 6.286 ms | 6.81 ms |
+
+  The medians differ by at most 0.048 ms (0.8 %). The extreme set was the slowest by about 0.05 ms in both runs of the tool, which points to software branches in the C model (the PL's schedule is fixed). The fixed hover state is within 0.02 ms of the real states.
+- **The board's PL in the 20 `hilkC` HIL-K runs of 2026-12-10** (16 000 solves over whole flights; the 12-07 diagnostic folder of the same name is excluded): p1 18.55, median 18.66, p99 18.82 ms, max 20.29 ms.
+
+**Step-4 logs (§3.3):**
+- `rx` (status, land, failsafe and `timesync_status`: receive time, monotonic time, topic, PX4 timestamp);
+- `dry`;
+- `raw/counts.csv` (messages per topic and direction, one row per writer flush);
+- `cpp_arena.py` counts Fast DDS decode errors in `arena.log` (`arena.json` `dds_decode_errors`).
+
+**Tools:**
+- `app/x500/analyze_step4.py`: the §2 delay table, the up-link (above; an RTT-based estimate when there is no ULog, labelled, not counted), the bandwidth against §4, and the stop criterion. It is tested in `test_analyze_step4.py`.
+- `app/kria-pynq/board_px4cl/step4_board.sh` and `fastdds_localhost.xml` (staged by `stage_hilk.sh`).
+- The procedure: `docs/x500/step4_procedure.md`.
+
+**`batch.sh`** refuses a stage name whose folder already holds an `arena.json` (exit 5), unless `RESUME=1`. This is the `hilkC` collision above.
+
 ## 5. Board build (expected; the next go)
 **Run `cpp_board_check.sh` first** (read-only; staged by `stage_hilk.sh`). It reports the Humble rclcpp, ament_cmake, `px4_msgs` C++ type support in `~/px4_ws`, geometry_msgs, nav_msgs, the compiler, cmake, glibc, Python and numpy, the disk and the memory.
 

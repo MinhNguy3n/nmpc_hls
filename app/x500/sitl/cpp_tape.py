@@ -101,8 +101,9 @@ class Recorder:
         elif kind == "PoseStamped":
             p = struct.pack("<qq", int(m.header.stamp.sec), int(m.header.stamp.nanosec))
         elif kind == "VehicleStatus":
-            p = struct.pack("<qqBB", int(m.nav_state), int(m.arming_state), int(bool(m.failsafe)),
-                            int(bool(m.pre_flight_checks_pass)))
+            p = struct.pack("<qqBBBB", int(m.nav_state), int(m.arming_state), int(bool(m.failsafe)),
+                            int(bool(m.pre_flight_checks_pass)), int(getattr(m, "system_id", 1)),
+                            int(getattr(m, "component_id", 1)))
         elif kind == "VehicleLandDetected":
             p = struct.pack("<B", int(bool(m.landed)))
         elif kind == "FailsafeFlags":
@@ -297,7 +298,8 @@ class BenchDriver:
                 sec=int(c), nanosec=int(round((c - int(c)) * 1e9)))))))
         for r in self.inp["status"]:
             ev.append((float(r[0]), 0, "VehicleStatus", M.VehicleStatus(
-                nav_state=int(r[1]), arming_state=int(r[2]), failsafe=bool(r[3]), pre_flight_checks_pass=True)))
+                nav_state=int(r[1]), arming_state=int(r[2]), failsafe=bool(r[3]), pre_flight_checks_pass=True,
+                system_id=int(self.perturb.get("sysid") or 1), component_id=1)))
         for r in self.inp["fs"]:
             ev.append((float(r[0]), 0, "FailsafeFlags", M.FailsafeFlags(
                 offboard_control_signal_lost=bool(r[1]), local_position_invalid=bool(r[2]))))
@@ -406,6 +408,10 @@ def run(what: str, inputs: Path, out: Path, node_args: str, pert: dict | None = 
     (py / "requests.txt").write_text("".join(f"{k} {drv.stub.requests[k].decode()}" for k in ks))
     np.save(py / "x.npy", np.array([[k, *drv.cap_x[k]] for k in ks], float).reshape(-1, 13))
     np.save(py / "pubs.npy", np.array(rec.pubs, float).reshape(-1, 20))
+    for k, r in drv.stub.rep.items():               # the replies the Python run did not ask for (a dry run on the
+        if k not in rec.replies:                    # tape ticks where the Python node did not): as the stub writes them
+            rec.replies[k] = ("u " + " ".join(f"{v:.9g}" for v in r[1:76]) + f"\nJrecomputed {r[76]:.6f}\n"
+                              f"t_compute_us {r[77]:.1f}\nt_hw_us {r[78]:.1f}\nend\n")
     rec.write(out / "tape.bin", args, drv.t_wall0)
     (out / "tape.json").write_text(json.dumps({"what": what, "inputs": str(inputs), "args": args, "node_exit": rc,
                                                "perturbations": pert,
@@ -426,6 +432,8 @@ def main(argv=None) -> int:
     ap.add_argument("--drop-seed", type=int, default=1)
     ap.add_argument("--gap", action="append", default=None, metavar="KIND:A:B")
     ap.add_argument("--timeout-ks", default=None, metavar="K1,K2,...")
+    ap.add_argument("--sysid", type=int, default=None,
+                    help="bench: the vehicle_status system_id (the 6C runs 2; go-step4-readiness 3.1)")
     a = ap.parse_args(argv) if (argv or sys.argv[1:])[:1] != ["export-replies"] else None
     if a is None:
         inp = Path((argv or sys.argv[1:])[1])
@@ -436,7 +444,7 @@ def main(argv=None) -> int:
         return 0
     return run(a.what, Path(a.inputs), Path(a.out), a.node_args,
                {"drop_odom": a.drop_odom, "drop_seed": a.drop_seed if a.drop_odom else None, "gap": a.gap,
-                "timeout_ks": a.timeout_ks})
+                "timeout_ks": a.timeout_ks, "sysid": a.sysid})
 
 
 if __name__ == "__main__":

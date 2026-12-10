@@ -1,0 +1,5 @@
+# go-step4-readiness 3.1 (2026-12-10): PX4 SITL with MAV_SYS_ID 2 (PX4_SYSID=2), the C++ node of the COMMITTED 4a76e9d
+# (vehicle_command to system 1): expected refused or ignored, no arming (preflight fails after 60 s). Run with
+# NODE_IMPL=cpp CPP_SOLVER=8 PX4_SYSID=2 CPP_NODE_BIN=/home/ubuntu/x500_cpp/build_jazzy_4a76e9d/x500_node MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+s4sysid2_old c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2

@@ -48,14 +48,16 @@ def px4_qos():
                       history=HistoryPolicy.KEEP_LAST, depth=1)
 
 
-def vehicle_command(msg_cls, command: int, ts_us: int, param1: float = 0.0, param2: float = 0.0):
+def vehicle_command(msg_cls, command: int, ts_us: int, param1: float = 0.0, param2: float = 0.0,
+                    target_system: int = 1, target_component: int = 1):
+    """target_system/component: the vehicle's own (vehicle_status.system_id/component_id; go-step4-readiness 3.1)."""
     m = msg_cls()
     m.timestamp = int(ts_us)
     m.command = int(command)
     m.param1 = float(param1)
     m.param2 = float(param2)
-    m.target_system = 1
-    m.target_component = 1
+    m.target_system = int(target_system)
+    m.target_component = int(target_component)
     m.source_system = 1
     m.source_component = 1
     m.from_external = True

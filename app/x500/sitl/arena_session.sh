@@ -64,6 +64,14 @@ HEADLESS=1 PX4_SIM_MODEL="gz_$MODEL" PX4_GZ_WORLD="$WORLD" PX4_GZ_MODEL_POSE="$P
 PIDS+=($!)
 for _ in $(seq 240); do grep -q "Startup script returned" "$OUT/px4.log" && break; sleep 0.5; done
 grep -q "Startup script returned" "$OUT/px4.log" || { echo "PX4 did not start"; tail -30 "$OUT/px4.log"; exit 3; }
+# (2026-12-10, go-step4-readiness 3.1) PX4_SYSID=N: PX4's MAV_SYS_ID set to N before the node starts (the 6C runs 2)
+# Commander reads MAV_SYS_ID only when it starts (Commander::Commander, PX4 v1.17.0): it is restarted here, disarmed,
+# before the node exists; vehicle_status.system_id is then read back as the proof
+if [ -n "${PX4_SYSID:-}" ]; then
+  ( cd "$B/rootfs" && "$B/bin/px4-param" set MAV_SYS_ID "$PX4_SYSID" && "$B/bin/px4-commander" stop && sleep 2 &&
+    "$B/bin/px4-commander" start && sleep 3 && "$B/bin/px4-listener" vehicle_status -n 1 | grep -E "system_id|component_id|arming_state|nav_state" ) \
+    > "$OUT/px4_sysid.txt" 2>&1
+fi
 gz topic -l > "$OUT/gz_topics.txt" 2>&1
 GT=/model/${MODEL}_0/odometry_gt
 ros2 run ros_gz_bridge parameter_bridge "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock" \
@@ -118,7 +126,8 @@ elif [ "${NODE_IMPL:-python}" = cpp ]; then
     for _ in $(seq 40); do grep -q listening "$OUT/server.log" && break; sleep 0.25; done
     REMOTE=127.0.0.1:5760
   fi
-  LAUNCH=(~/x500_cpp/build_jazzy/x500_node --points-dir "$HERE/../params/px4cl_points"); LOGF="$OUT/arena.log"
+  # CPP_NODE_BIN (2026-12-10): another build of the node (e.g. a committed one, for a before/after check)
+  LAUNCH=("${CPP_NODE_BIN:-$HOME/x500_cpp/build_jazzy/x500_node}" --points-dir "$HERE/../params/px4cl_points"); LOGF="$OUT/arena.log"
 else LAUNCH=(python3 -u -B "$HERE/arena_node.py"); LOGF="$OUT/arena.log"; fi
 "${LAUNCH[@]}" --mode "$MODE" --ref "$REF" --yaw-mode "$YAW_MODE" --seed "$SEED" \
   --solver "$SOLVER" --charge-mode "$CHARGE" --duration "$DURATION" --stall-at "$STALL_AT" --stall-s "$STALL_S" --lead "$LEAD" --weights "$WEIGHTS" --px4cl-point "$PX4CL_POINT" \

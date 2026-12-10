@@ -197,7 +197,8 @@ class Driver:
         last = self.inp["stream0"][-1]
         n.last_sp = (np.asarray(last[4:7], float), np.nan_to_num(np.asarray(last[7:10], float)))
         self.subs["VehicleStatus"](M.VehicleStatus(nav_state=I.NAV_STATE_OFFBOARD, arming_state=I.ARMING_STATE_ARMED,
-                                                   failsafe=False, pre_flight_checks_pass=True))
+                                                   failsafe=False, pre_flight_checks_pass=True,
+                                                   system_id=1, component_id=1))
         n.landed = False
         n.set_phase("active")                         # (as the node enters it: phase_t0, the event, --gc-pause-active)
         n.active_t0 = self.t_active
