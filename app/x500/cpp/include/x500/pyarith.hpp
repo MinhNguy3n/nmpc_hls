@@ -44,6 +44,25 @@ inline double nan_to_num(double v) {
   return v;
 }
 
+// np.linalg.norm of a 3-vector (sqrt(x.dot(x)), the dot by the machine's OpenBLAS ddot). x86-64 (the PC): plain
+// sums (22 002 vectors equal). aarch64 (the KV260, the node's Python: the PYNQ venv's numpy 1.26.4 and also the
+// system numpy 1.21.5): OpenBLAS's ARMv8 ddot fuses, = sqrt(fma(z, z, fma(y, y, x * x))) (22 002 board vectors
+// equal, go-cpp-board 3.2). Chosen at build time (X500_NORM_FMA; default: on for aarch64); the vectors check it.
+#ifndef X500_NORM_FMA
+#if defined(__aarch64__)
+#define X500_NORM_FMA 1
+#else
+#define X500_NORM_FMA 0
+#endif
+#endif
+inline double np_norm3(double x, double y, double z) {
+#if X500_NORM_FMA
+  return std::sqrt(std::fma(z, z, std::fma(y, y, x * x)));
+#else
+  return std::sqrt(x * x + y * y + z * z);
+#endif
+}
+
 // CPython 3.10 math.hypot(a, b): vector_norm over (|a|, |b|), not libm's hypot.
 double py_hypot(double a, double b);
 

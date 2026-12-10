@@ -62,7 +62,7 @@ def build(seed: int = 11) -> bytes:
         out += rec(4, d(v) + text(f"{float(v):.9g}"))
     # 5 odometry_lean on recorded odometry (bench inputs) and edge cases
     rows = []
-    for f in sorted((HERE.parent / "params" / "bench").glob("bench_*.npz")):
+    for f in sorted((HERE.parent / "params" / "bench").glob("bench_hilw8_*.npz")):
         o = np.load(f)
         rows += [r for r, g in zip(o["odom_f"], o["odom"]) if g[3] > 0.5][:1500]
     z3 = np.zeros(3, np.float32)
@@ -80,6 +80,18 @@ def build(seed: int = 11) -> bytes:
                             r[10:13].astype(np.float32), None, 0, 0)
         ex = s.x9 if s.valid else (0.0,) * 9
         out += rec(5, d(*r) + d(1.0 if s.valid else 0.0) + d(*ex))
+    # 11 odometry with a body-frame velocity (velocity_frame 3, BODY_FRD): odometry_lean falls back to
+    # odometry_to_state, whose velocity is T @ (R_ned_frd @ v) by numpy matmul (go-cpp-board 2.2)
+    for x in rng.normal(0, 1, (6000, 12)):
+        x[3], x[5] = rng.uniform(-math.pi, math.pi, 2)
+        x[4] = rng.uniform(-1.4, 1.4)
+        o = B.state_to_odometry(x)
+        vb = rng.normal(0, 1.5, 3) * (0.0 if rng.random() < 0.05 else 1.0)
+        r = np.r_[o["position"], o["q"], vb, o["angular_velocity"]].astype(np.float32).astype(np.float64)
+        s3 = B.odometry_lean(1, r[0:3].astype(np.float32), r[3:7].astype(np.float32), 3, r[7:10].astype(np.float32),
+                             r[10:13].astype(np.float32), None, 0, 0)
+        ex = tuple(s3.x[0:9]) if s3.valid else (0.0,) * 9
+        out += rec(11, d(*r) + d(1.0 if s3.valid else 0.0) + d(*ex))
     # 6 tilt
     for phi, th in [*rng.normal(0, 0.2, (20000, 2)), (0.0, 0.0), (math.pi, 0.0), (np.nan, 0.0)]:
         out += rec(6, d(phi, th, SV.tilt_deg(float(phi), float(th))))

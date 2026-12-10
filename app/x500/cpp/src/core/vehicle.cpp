@@ -89,6 +89,9 @@ static void quat_to_rot(const double q[4], double R[3][3]) {
   R[2][2] = 1 - 2 * (x * x + y * y);
 }
 
+const char* const REFUSED_BODY_FRAME =
+    "velocity_frame 3 (body FRD) refused by the C++ node: the Python node's numpy R @ v cannot be reproduced bit for bit";
+
 State odometry_lean(const OdomIn& m, YawUnwrapper& unwrap) {
   State s;
   s.t_us = m.timestamp;
@@ -102,7 +105,15 @@ State odometry_lean(const OdomIn& m, YawUnwrapper& unwrap) {
   for (double v : m.q) finite = finite && std::isfinite(v);
   for (double v : m.velocity) finite = finite && std::isfinite(v);
   for (double v : m.angular_velocity) finite = finite && std::isfinite(v);
-  if (m.velocity_frame != VEL_FRAME_NED && m.velocity_frame != VEL_FRAME_BODY_FRD) {
+  if (m.velocity_frame == VEL_FRAME_BODY_FRD) {
+    // go-cpp-board 2.2: the Python node's body-frame path is T @ (R @ v) by numpy matmul, i.e. OpenBLAS dgemv, whose
+    // rounding depends on the CPU's kernel (on the PC it matches neither plain sums nor an FMA chain: cpp_vectors.py
+    // kind 11). Not reproducible bit for bit, so refused: the state is invalid (the supervisor's "invalid bridge
+    // state" stop in flight; no takeoff in preflight). PX4 v1.17 publishes NED.
+    s.reason = REFUSED_BODY_FRAME;
+    return s;
+  }
+  if (m.velocity_frame != VEL_FRAME_NED) {
     // odometry_to_state: the non-finite check comes first, then the frame
     s.reason = finite ? "velocity_frame " + std::to_string(m.velocity_frame) + " unsupported" : "non-finite odometry field";
     return s;
@@ -124,13 +135,7 @@ State odometry_lean(const OdomIn& m, YawUnwrapper& unwrap) {
   }
   const double psi_u = unwrap(psi);
   mv3(TL, m.position, s.pos);
-  if (m.velocity_frame == VEL_FRAME_NED) {
-    mv3(TL, m.velocity, s.vel);
-  } else {  // body FRD: T @ (R_ned_frd @ v); not exercised by any recorded input (PX4 sends NED)
-    double rv[3];
-    mv3(R, m.velocity, rv);
-    mv3(TL, rv, s.vel);
-  }
+  mv3(TL, m.velocity, s.vel);
   s.ang[0] = phi;
   s.ang[1] = theta;
   s.ang[2] = psi_u;

@@ -64,6 +64,7 @@ struct State {
 };
 
 State odometry_lean(const OdomIn& m, YawUnwrapper& unwrap);
+extern const char* const REFUSED_BODY_FRAME;  // the reason of a refused body-frame velocity (velocity_frame 3)
 // setpoint_to_ned_lean
 void setpoint_to_ned_lean(const double p_enu[3], const double v_enu[3], double yaw_enu, double p[3], double v[3],
                           double& yaw);

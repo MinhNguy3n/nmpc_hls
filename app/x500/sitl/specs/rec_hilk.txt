@@ -1,0 +1,13 @@
+# Recording with the KV260 in the loop (2026-12-09, the user's request): HIL-K, the vehicle node and the PSO-NMPC
+# solver (W8 overlay, PL) on the KV260, Gazebo SITL plant on the PC; the C3N-F2 configuration (46 ms charge,
+# args/c3n_fl2.args). Videos from four camera angles with the reference drawn beforehand and the flown path overlaid
+# (record_cams.py, render_run_video.py). Demo runs: a recording, not an evaluation (the evaluated blocks are hilk2 and
+# the coming C++ block). HILK_CHECK=15 is REQUIRED here (2026-12-10): without the decode check the run command reached
+# the board right after the camera spawn, and the runner refused all six attempts ("sim time is not advancing on
+# /clock"). The PC kept receiving /clock throughout; the same run without cameras was accepted; with HILK_CHECK=15 both
+# runs were. Run with HILK=1 HILK_CHECK=15 GT_OFF=1 RECORD_CAMS=1 GPU=1 MODEL=x500_est_mocap
+# PX4CL_POINT=x500_est_h0 REMOTE=10.42.0.29:5760 REMOTE_MODEL=px4cl_x500_est_h0_W8_axis (NODE_IMPL=cpp for the C++ node
+# once it runs on the board: the runner started with --node-impl cpp).
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+rec_hilk c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2
+rec_hilk c3n_R2_seed6 px4cl R2 6 0.0 8 1 n2b c3n_fl2

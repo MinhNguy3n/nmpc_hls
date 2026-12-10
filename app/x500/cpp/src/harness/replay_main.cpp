@@ -60,7 +60,8 @@ struct TapeEnv : Env {
 
 struct Pubs : Out {
   TapeEnv* env;
-  Log rows{"pubs", 20, 1 << 14};
+  Log rows;
+  Pubs() { rows.init("pubs", 20, 1 << 14); }
   void row(std::vector<double> r) {
     r.resize(20, NAN);
     rows.add(r.data(), 20);
@@ -202,7 +203,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("HIL: the server reports another model");
   }
   node.set_wall0(wall0);
-  Log reqx("x", 13, 4096);
+  Log reqx;
+  reqx.init("x", 13, 4096);
   std::ofstream reqs(out + "/requests.txt");
   long n_ev = 0;
   while (!r.end() && !node.done()) {

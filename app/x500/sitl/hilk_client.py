@@ -68,6 +68,9 @@ def main(argv=None) -> int:
     ap.add_argument("--check-first", type=float, default=0.0,
                     help="s: before the run, a decode check of the node's topics on the board (no node), unpacked into "
                          "OUT/topic_check/ (go-dstress-hilk-retry 3.2 step 2)")
+    ap.add_argument("--expect-node-impl", choices=("python", "cpp"), default="python",
+                    help="the node the board's runner must run (its status reports node_impl; go-cpp-board 4): a "
+                         "mismatch aborts the run (exit 3)")
     ap.add_argument("--substitute-only", action="store_true",
                     help="only the ground-truth substitution (arena_session.sh, after the PC recorder has stopped)")
     a = ap.parse_args(own)
@@ -157,6 +160,13 @@ def main(argv=None) -> int:
         if not st or st[-1]["state"] == "refused":
             print(f"HIL-K: the board did not accept the run: {st[-1] if st else 'no answer'}", flush=True)
             (out / "hilk_refused.json").write_text(json.dumps(st[-1] if st else {"reason": "no answer"}))
+            return 3
+        impl = st[-1].get("node_impl", "python")         # (runners before go-cpp-board report none: python)
+        if impl != a.expect_node_impl:
+            node.pub.publish(String(data=json.dumps({"abort": True})))
+            print(f"HIL-K: the board's runner runs the {impl} node, not {a.expect_node_impl} (abort sent; restart "
+                  f"hilk_start.sh with --node-impl {a.expect_node_impl})", flush=True)
+            (out / "hilk_refused.json").write_text(json.dumps({"reason": f"node_impl {impl}", **st[-1]}))
             return 3
         while time.monotonic() - t0 < a.timeout:
             rclpy.spin_once(node, timeout_sec=0.1)

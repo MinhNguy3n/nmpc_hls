@@ -116,7 +116,11 @@ As the Python node, so that identity is about arithmetic and logic, not queueing
 A deeper odometry queue is a separate, later change, measured on the bench.
 
 ### 2.5 Logs
-- **During the run:** every log is a column buffer with memory reserved at start (row counts from the run length), so an append never reaches the allocator in steady state. Nothing is written until the node stops.
+- **During the run (since go-cpp-board 2.1):** every log is a bounded chunk. Its memory is reserved once, for 10 s of rows at the highest expected rate, and an add never reallocates: past the reserve it drops the row and counts it, which `node_summary.json` reports.
+  - **The writer thread** (`x500_writer`) swaps each chunk with an empty spare every 1 s (a pointer swap under the log's lock).
+  - **What it writes:** it appends the rows to `raw/<log>.f64` (columns in `raw/logs.json`), the events to `raw/events.jsonl` and every thread's CPU time to `raw/threads.csv`, then calls `fdatasync`.
+  - **A kill or power cut** loses at most the last second.
+  - **N2b** reads its last 40 stream rows from its own ring, not from the log.
 - **At exit**, the shell writes `raw/<log>.npy` (float64, the Python node's columns) and `node_summary.json`: result, events, supervisor, counts, the HIL summary inputs, stalls, RSS points, and cpuidle at start and end.
 - **The adapter** `app/x500/sitl/cpp_arena.py` (Python, tested) turns that directory into the Python node's layout:
   - `<log>.npz` as `np.savez_compressed` writes it;
@@ -279,7 +283,7 @@ The same 12 cases are also identical inside the Jazzy image (Python 3.12.3, nump
 **None.** Every transcendental call on the identity path uses the same libm function as Python, or CPython's own algorithm (`math.hypot`). The one difference found, `sincos`, was a compiler transformation, removed by the flags of §2.6.
 
 ### 4.3 Notes
-- **Not exercised by any input:** a body-frame odometry velocity (`velocity_frame` 3). PX4 v1.17 sends NED. The C++ path uses the `_mv3` sum for `R @ v`. numpy's BLAS `dgemv` may round differently, so the frame is marked unverified.
+- **Body-frame odometry velocity (`velocity_frame` 3): refused (go-cpp-board 2.2).** The Python node computes `T @ (R @ v)` with numpy matmul, i.e. OpenBLAS `dgemv`. On 6000 vectors (`cpp_vectors.py` kind 11) it matched neither plain sums (30 % equal) nor an FMA chain (45 %): it depends on the CPU's BLAS kernel. So the C++ node refuses that frame. The state is invalid with that reason, and an event is logged once, which gives the supervisor's "invalid bridge state" stop in flight. PX4 v1.17 publishes NED. The vectors check the refusal.
 - **The SIL path differs from SIL C3N-F2's Python path** (in-process solver, not `hil_link`):
   - the C++ node always uses the HIL logic: a reply late by wall time or past `t_apply` is held, at most 3 in a row;
   - the Python SIL node fails the trial on its first miss.
@@ -326,6 +330,74 @@ The same 12 cases are also identical inside the Jazzy image (Python 3.12.3, nump
   - there is no garbage collector.
 - **RSS:** 36.6 MB entering active, 43.0 MB leaving it, 44.5 MB at the end.
 - **The paired differences are descriptive:** one seed each, Gazebo is not deterministic, and the two runs differ in solver path (the link against in-process).
+
+### 4.5 go-cpp-board, the offline gaps (PC)
+**The crash path** (`cpp_bench_dry.sh` with `KILL_AT`, `TERM_AT` or `NODE_EXTRA`):
+
+| Run | Result | What survives |
+|---|---|---|
+| SIGKILL at 40 s, mid active phase | exit 137 | 490 ticks loaded; `cpp_arena.py` rebuilds the summary (outcome incomplete, "node killed"); `analyze_bench.py` runs |
+| test-only exception at tick 300 (`--test-throw-at-tick`) | exit 1 | `node_summary.json` with the exception text; outcome incomplete |
+| SIGTERM at 40 s | exit 2 | rclcpp's handler ends the loop: the normal path, "stopped by a signal (SIGINT/SIGTERM)" (rclcpp handles SIGINT and SIGTERM in Humble and Jazzy) |
+
+**Timing with the writer:** A/B against `d2450b8`, alternated back to back, two runs each. The four runs overlap on every measure, so there is no visible effect:
+- odometry callback CPU median 15–16 µs;
+- tick CPU p99 0.41–0.46 ms;
+- stream CPU p99 0.17–0.34 ms;
+- ready p99 10.9–11.0 ms;
+- d_node p99 0.34–0.39 ms.
+
+The writer itself used 0.1 s of CPU over the run; its longest flush took 26 ms, on its own thread.
+
+**Capacity:** each log's chunk holds 10 s at its highest expected rate, and the writer empties it every 1 s, so the run length no longer matters. A row is dropped (and counted) only if the writer stalls for more than 10 s. Node RSS over a run: 35 → 44 MB.
+
+**Identity after the changes:** the 12 cases and the 6 perturbed tapes are still bit-identical. `cpp_identity_all.py --perturbed` now runs all 18, and the bench tapes take their replies from the staged `params/bench/bench_replies_*.npz`, the board's path.
+
+### 4.6 go-cpp-board, the board sessions (2026-12-09/10)
+**Session A, the build and identity on the KV260** (`cpp_session_a.sh`):
+
+| Step | Result |
+|---|---|
+| check | every item OK |
+| build | 4:40 with `-j2`, peak 1.96 GB, 0 warnings |
+| vectors | all 11 kinds equal against the node's Python (see below) |
+| link test | 6 of 6 |
+| identity | 12 cases and 6 perturbed tapes bit-identical, with the board's own Python as the reference |
+
+**First attempt and its two findings:**
+- **The reference Python:** the node's Python on the board is the PATH `python3`, the PYNQ venv with numpy 1.26.4. The system `/usr/bin/python3` has numpy 1.21.5. The build needs the system Python (ament), and the reference has to be the node's.
+- **aarch64 arithmetic:** `np.linalg.norm` goes through OpenBLAS's ARMv8 `ddot`, which fuses, giving `sqrt(fma(z,z, fma(y,y, x·x)))`. That is identical in both of the board's Pythons, so it is reproduced as `np_norm3` with `X500_NORM_FMA` (AUTO: on for aarch64). The system numpy 1.21.5 also fuses `np.interp`; the venv's does not, and the C++ follows the venv. Both are traced, deterministic and covered by the vectors; there is no libm exception.
+
+**Session A, the vehicle-rate bench** (`bench_board.sh cpp`; all six inputs; system time; 42 ms solve charge): all valid, all pass.
+- ready p99 23.55–23.74 ms (Python, same inputs: 36.8–38.4);
+- 0 late;
+- d_node p99 0.90–1.01 ms (Python 8.7–9.0);
+- odometry received 100 % (Python 92.6–98.7 %);
+- RSS about 24 MB (Python about 105);
+- CPU in the active phase, % of one core: executor 9.7–10.1, DDS threads about 1.2 + 1.0, solver 0.7, writer 0.45, total about 13.4;
+- 0 log rows dropped; the slowest writer flush took 0.5 s (SD card), on its own thread.
+- **Descriptive only:** the §6.2 rule would give ⌈23.74 + 3⌉ + 4 = 31 ms of charge. It is not applied.
+
+**Session B, HIL-K with the C++ node** (46 ms; the runner run with `--node-impl cpp`; the client checks it):
+- **Plumbing (stage `hilkCpl`):** ready p99 23.81 ms, 0 late, d_node p99 1.01 ms.
+- **Acceptance (`hilkaccC`):** 3 of 3; ready p99 23.77–23.95 ms, 0 late.
+- **The 20-run block (`hilkC`):**
+  - **primary, against SIL C3N-F2:** **matches**, R1 +1.04 mm, R2 +0.52 mm;
+  - **against the Python HIL-K block `hilk2`** (same charge): R1 +0.04 mm, R2 −1.01 mm;
+  - **0 late of 16 000**;
+  - ready p99 23.9 ms, max 25.6 ms;
+  - smallest tilt margin 1.99° (R1) and 2.62° (R2);
+  - largest stream gap 43.6 ms wall (= 20 ms of sim time at RTF 0.5);
+  - mocap lost 0;
+  - RSS at most 25.4 MB.
+- **The block's stage-name collision:** the 12-07 diagnostic session had already used the stage name `hilkC`. `batch.sh` skipped R1 seed 6 as done, so that run was made separately under the same name (the evaluation takes the newest run). The old folder is untouched.
+
+**Recordings** (the user's request; `record_cams.py`, `render_run_video.py`):
+- HIL-K with the C++ node, R1 and R2 seed 6, four GPU-rendered views;
+- the reference drawn as beads before the run, the flown path projected onto each frame;
+- folders `rec_hilk_c3n_R{1,2}_seed6_*/video/`.
+
+These are demo runs, not part of the evaluation.
 
 ## 5. Board build (expected; the next go)
 **Run `cpp_board_check.sh` first** (read-only; staged by `stage_hilk.sh`). It reports the Humble rclcpp, ament_cmake, `px4_msgs` C++ type support in `~/px4_ws`, geometry_msgs, nav_msgs, the compiler, cmake, glibc, Python and numpy, the disk and the memory.

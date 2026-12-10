@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """The C++ node's run directory -> the Python node's layout (go-cpp-node 2.1.5; docs/x500/cpp_node_plan.md 2.5), so
 that analyze_hilk.py, analyze_bench.py and the other tools run on it unchanged:
-  raw/<log>.npy  -> <log>.npz (np.savez_compressed, key "a", as arena_node writes them)
+  raw/<log>.f64 (the node's writer thread, chunks appended each second; columns in raw/logs.json) or raw/<log>.npy
+                 (the harness) -> <log>.npz (np.savez_compressed, key "a", as arena_node writes them); a partial last
+                 row (a kill mid-write) is dropped
+  no node_summary.json (the node was killed: SIGKILL, power): a summary rebuilt from the logs and raw/events.jsonl,
+                 outcome "incomplete" with that reason; the counters it cannot know are marked as rebuilt
   raw/odom_raw.npy -> odom.npz: the raw VehicleOdometry fields converted by state_bridge.odometry_to_state after the
                    run, exactly as arena_node --lean-callbacks converts its own odom_raw
   raw/cbspans.npy + raw/cbspans_kinds.txt -> cbspans.npz (a, kinds)
@@ -48,6 +52,60 @@ def odom_rows(raw: np.ndarray) -> np.ndarray:
     return np.array(out, float)
 
 
+def load_raw(raw: Path, name: str) -> np.ndarray:
+    """A log as rows: raw/<name>.npy, else raw/<name>.f64 with its columns from raw/logs.json (whole rows only)."""
+    if (raw / f"{name}.npy").exists():
+        return np.load(raw / f"{name}.npy")
+    f, meta = raw / f"{name}.f64", raw / "logs.json"
+    if not f.exists() or not meta.exists():
+        return np.array([], float)
+    cols = json.loads(meta.read_text())["logs"][name]["cols"]
+    a = np.fromfile(f, dtype="<f8")
+    a = a[: (len(a) // cols) * cols]
+    return a.reshape(-1, cols) if len(a) else np.array([], float)
+
+
+def rebuilt_summary(raw: Path, logs: dict) -> dict:
+    """node_summary.json's fields from the logs and raw/events.jsonl, for a run that ended without one (killed)."""
+    ev = []
+    if (raw / "events.jsonl").exists():
+        for ln in (raw / "events.jsonl").read_text().splitlines():
+            try:
+                ev.append(json.loads(ln))
+            except ValueError:
+                pass                                       # a partial last line
+    names = [e["event"] for e in ev]
+    sup = [n[len("supervisor: "):] for n in names if n.startswith("supervisor: ")]
+    tx, tk, hl = (logs[k] if logs[k].ndim == 2 else np.zeros((0, c)) for k, c in (("tickx", 14), ("ticks", 44),
+                                                                                      ("hil", 8)))
+    hil0 = next((n for n in names if n.startswith("HIL: solver ")), "")
+    miss = [n for n in names if n.startswith("HIL miss k ")]
+    consec = [int(n.rsplit("; ", 1)[1].split()[0]) for n in miss] or [0]
+    act = next((e["t_sim"] for e in ev if e["event"] == "phase active"), None)
+    n2b = int(np.sum((tx[:, 6] == 1) & (tx[:, 5] == 0))) if len(tx) else 0
+    return {
+        "rebuilt": "no node_summary.json: the node did not exit normally (killed); this summary is rebuilt from the "
+                   "logs and raw/events.jsonl up to the last flush (the counters below are derived, not the node's)",
+        "result": {"outcome": "incomplete", "reason": "node killed: no node summary (logs up to the last flush)"},
+        "events": ev,
+        "supervisor": {"failed": bool(sup), "reasons": sup[:1], "counts": None, "min_fence_margin": None,
+                       "min_safety_margin": None, "max_tilt_deg": None},
+        "nmpc": {"ticks": int(tx[:, 0].max()) if len(tx) else 0, "missed_deadlines": None, "overruns_skipped": None,
+                 "solves": int(len(tk))},
+        "hil_counts": {"backend": hil0.split("backend ")[1].split(",")[0] if "backend " in hil0 else "?",
+                       "model": hil0.split("model ")[1].split(",")[0] if "model " in hil0 else "?",
+                       "config": [10, 40, 25, 25], "ticks": int(tx[:, 0].max()) if len(tx) else 0,
+                       "missed_ticks": len(miss), "timeouts": int(np.sum(hl[:, 4] == 1)) if len(hl) else 0,
+                       "late_after_t_apply": sum("(late)" in n for n in miss), "max_consecutive_missed": max(consec)},
+        "state_est_ticks": {"n2b": n2b, "fallback": int(np.sum(tx[:, 5] == 1)) if len(tx) else 0},
+        "staleness_counts": {"odom": int(np.sum(np.isnan(tx[:, 12]))) if len(tx) else 0,
+                             "acc": int(np.sum(tx[:, 5] == 1)) if len(tx) else 0, "consecutive_max": None},
+        "start": None, "active_t0": act,
+        "net_contacts": {"n_samples": sum(n.startswith("NET CONTACT") for n in names), "first": None},
+        "gaps": {}, "first_callback_wall": None, "rss_points": {},
+        "args": json.loads((raw / "args.json").read_text()) if (raw / "args.json").exists() else []}
+
+
 def _st(x):
     x = np.asarray(x, float)
     x = x[np.isfinite(x)]
@@ -81,17 +139,22 @@ def _args(argv: list) -> dict:
 
 def convert(run: Path) -> dict:
     raw = run / "raw"
-    s = json.loads((run / "node_summary.json").read_text())
+    logs = {name: load_raw(raw, name) for name in LOGS}
+    if (run / "node_summary.json").exists():
+        s = json.loads((run / "node_summary.json").read_text())
+    else:
+        s = rebuilt_summary(raw, logs)
+        (run / "node_summary_rebuilt.json").write_text(json.dumps(s, indent=1, default=float))
+    if not s.get("args") and (raw / "args.json").exists():
+        s["args"] = json.loads((raw / "args.json").read_text())
     a = _args(s.get("args", []))
-    logs = {}
     for name in LOGS:
-        p = raw / f"{name}.npy"
-        logs[name] = np.load(p) if p.exists() else np.array([], float)
         np.savez_compressed(run / f"{name}.npz", a=logs[name])
-    np.savez_compressed(run / "odom.npz", a=odom_rows(np.load(raw / "odom_raw.npy")))
-    if (raw / "cbspans.npy").exists():
+    np.savez_compressed(run / "odom.npz", a=odom_rows(load_raw(raw, "odom_raw")))
+    cb = load_raw(raw, "cbspans")
+    if len(cb) or (raw / "cbspans_kinds.txt").exists():
         kinds = (raw / "cbspans_kinds.txt").read_text().splitlines() if (raw / "cbspans_kinds.txt").exists() else []
-        np.savez_compressed(run / "cbspans.npz", a=np.load(raw / "cbspans.npy").reshape(-1, 4), kinds=np.array(kinds))
+        np.savez_compressed(run / "cbspans.npz", a=np.asarray(cb, float).reshape(-1, 4), kinds=np.array(kinds))
     tickx, hil, stages = logs["tickx"], logs["hil"], logs["stages"]
     tx = tickx if tickx.ndim == 2 else np.zeros((0, 14))
     hc = s["hil_counts"]
@@ -130,6 +193,8 @@ def convert(run: Path) -> dict:
         "tick_cpu": LS.chain_summary([r[7] for r in tx]), "tick_wall": LS.chain_summary([r[13] for r in tx]),
         "n2b_wall": LS.chain_summary([r[8] for r in tx if r[8] > 0]),
         "events": s["events"], "active_t0": s["active_t0"], "net_contacts": s["net_contacts"], "gt_off": a["gt_off"],
+        "summary_rebuilt": s.get("rebuilt"), "node_error": s.get("error"), "logs": s.get("logs"),
+        "writer": s.get("writer"),
         "clock_topic": "/clock",
         "diag_config": {"label": "go-rtt-diagnostic-session 3.3: the run's timing configuration",
                         "switch_interval_s": None, "time_source": "system" if a["system_time"] else "sim (/clock)",

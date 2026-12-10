@@ -55,6 +55,9 @@ sha256sum "$B/etc/init.d-posix/airframes/"*"_gz_$MODEL" "$PX4_DIR/Tools/simulati
 rm -f "$B"/rootfs/parameters*.bson "$B"/rootfs/dataman
 touch "$OUT/.start"
 
+# RECORD_CAMS=1 (2026-12-09, recordings): the gz server renders headless on the GPU (run_px4.sh GPU=1; PX4 appends
+# PX4_GZ_SIM_RENDER_ENGINE to its gz sim command), and record_cams.py adds the reference beads and the cameras
+[ "${RECORD_CAMS:-0}" = 1 ] && export PX4_GZ_SIM_RENDER_ENGINE="ogre2 --headless-rendering"
 MicroXRCEAgent udp4 -p 8888 > "$OUT/agent.log" 2>&1 &
 PIDS+=($!)
 HEADLESS=1 PX4_SIM_MODEL="gz_$MODEL" PX4_GZ_WORLD="$WORLD" PX4_GZ_MODEL_POSE="$POSE" "$B/bin/px4" -d > "$OUT/px4.log" 2>&1 &
@@ -70,6 +73,13 @@ PIDS+=($!)
     MC_ROLL_P MPC_XY_P MPC_XY_VEL_P_ACC NAV_DLL_ACT NAV_RCL_ACT CA_ROTOR0_CT SIM_GZ_EC_MIN1; do
     "$B/bin/px4-param" show -q "$n" | tr '\n' ' '; echo " $n"; done ) > "$OUT/params_effective.txt" 2>&1
 
+CAM_PID=
+if [ "${RECORD_CAMS:-0}" = 1 ]; then
+  python3 -u -B "$HERE/record_cams.py" --ref "$REF" --out "$OUT" > "$OUT/record_cams.log" 2>&1 &
+  CAM_PID=$!
+  PIDS+=($CAM_PID)
+  for _ in $(seq 60); do grep -q "spawned" "$OUT/record_cams.log" 2>/dev/null && [ "$(grep -c spawned "$OUT/record_cams.log")" -ge 4 ] && break; sleep 0.5; done
+fi
 python3 -u -B "$HERE/mocap_node.py" --seed "$SEED" --gt-topic "$GT" --out "$OUT" > "$OUT/mocap.log" 2>&1 &
 MOCAP_PID=$!
 PIDS+=($MOCAP_PID)
@@ -91,7 +101,8 @@ if [ "${HILK:-0}" = 1 ]; then
   python3 -u -B "$HERE/hilk_recorder.py" --gt-topic "$GT" --clock-topic "$CLOCK_T" --out "$OUT" > "$OUT/recorder.log" 2>&1 &
   REC_PID=$!
   PIDS+=($REC_PID)
-  LAUNCH=(python3 -u -B "$HERE/hilk_client.py" --run-id "$TAG" --out "$OUT" --check-first "${HILK_CHECK:-0}" --)
+  LAUNCH=(python3 -u -B "$HERE/hilk_client.py" --run-id "$TAG" --out "$OUT" --check-first "${HILK_CHECK:-0}" \
+          --expect-node-impl "${NODE_IMPL:-python}" --)   # (go-cpp-board 4: the board's runner must run this node)
   LOGF="$OUT/hilk_client.log"
 elif [ "${NODE_IMPL:-python}" = cpp ]; then
   # go-cpp-node 2.3 (2026-12-09): the C++ node (x500_node, built for Jazzy in ~/x500_cpp/build_jazzy, mounted by
@@ -118,6 +129,7 @@ if [ "${NODE_IMPL:-python}" = cpp ] && [ "${HILK:-0}" != 1 ]; then   # the Pytho
   python3 -B "$HERE/cpp_arena.py" "$OUT" >> "$LOGF" 2>&1 || echo "cpp_arena.py failed (see $LOGF)"
 fi
 kill -INT $MOCAP_PID 2>/dev/null; sleep 2
+if [ -n "$CAM_PID" ]; then kill -INT $CAM_PID 2>/dev/null; for _ in $(seq 20); do kill -0 $CAM_PID 2>/dev/null || break; sleep 0.5; done; fi
 if [ -n "$REC_PID" ]; then                 # stop the recorder (it writes on SIGINT), then the truth substitution
   kill -INT $REC_PID 2>/dev/null
   for _ in $(seq 40); do kill -0 $REC_PID 2>/dev/null || break; sleep 0.5; done

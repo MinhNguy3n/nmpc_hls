@@ -12,7 +12,7 @@ import pytest
 import state_bridge as B
 
 HERE = Path(__file__).resolve().parent
-BENCH = sorted((HERE / "params/bench").glob("bench_*.npz"))
+BENCH = sorted((HERE / "params/bench").glob("bench_hilw8_*.npz"))
 
 
 def same(a, b) -> bool:

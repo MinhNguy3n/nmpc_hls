@@ -172,8 +172,9 @@ static void test_vectors(const char* path) {
       std::string s(b.data() + i, m);
       i += m;
       ok = fmt_g9(v) == s;
-    } else if (kind == 5) {  // odometry_lean: fields(13 doubles), valid, pos ang vel (9)
+    } else if (kind == 5 || kind == 11) {  // odometry_lean: fields(13 doubles), valid, pos ang vel (9); 11: frame 3
       OdomIn m;
+      if (kind == 11) m.velocity_frame = VEL_FRAME_BODY_FRD;
       for (double& v : m.position) v = d();
       for (double& v : m.q) v = d();
       for (double& v : m.velocity) v = d();
@@ -183,6 +184,15 @@ static void test_vectors(const char* path) {
       for (double& v : ex) v = d();
       YawUnwrapper uw;
       const State s = odometry_lean(m, uw);
+      if (kind == 11) {  // go-cpp-board 2.2: refused (numpy's BLAS R @ v is not reproducible): never a valid state
+        ok = !s.valid && s.reason == REFUSED_BODY_FRAME;
+        (void)valid;
+        if (!ok) {
+          if (bad[kind] < 3) std::fprintf(stderr, "vector kind 11 #%ld accepted\n", n[kind]);
+          bad[kind]++;
+        }
+        continue;
+      }
       ok = (s.valid == (valid > 0.5));
       if (ok && s.valid)
         for (int j = 0; j < 3; j++)
@@ -211,7 +221,7 @@ static void test_vectors(const char* path) {
       for (int j = 0; j < 3; j++) ok = same(r[j], d()) && ok;
     } else if (kind == 10) {  // norm (3)
       const double a = d(), bb = d(), c = d(), r = d();
-      ok = same(std::sqrt(a * a + bb * bb + c * c), r);
+      ok = same(np_norm3(a, bb, c), r);
     } else {
       std::fprintf(stderr, "unknown vector kind %d\n", kind);
       g_fail++;
@@ -230,6 +240,13 @@ static void test_vectors(const char* path) {
 }
 
 int main(int argc, char** argv) {
+  std::printf("build: %s, np.linalg.norm as %s\n",
+#if defined(__aarch64__)
+              "aarch64",
+#else
+              "x86-64/other",
+#endif
+              X500_NORM_FMA ? "the fused chain (aarch64 OpenBLAS ddot)" : "plain sums");
   test_python_semantics();
   test_reply_and_request();
   test_plan_and_sequencer();

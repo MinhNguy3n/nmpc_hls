@@ -93,3 +93,34 @@ def test_adapter_builds_the_python_layout(tmp_path):
     assert info["state_est_ticks"] == {"n2b": 60, "fallback": 0} and info["nmpc"]["ticks"] == 60
     assert info["stalls"]["gc_full"]["n"] == 0 and json.loads((out / "cpp/arena.json").read_text())["node"] == \
         "x500_cpp_node"
+
+
+def test_adapter_loads_chunks_of_a_killed_run(tmp_path):
+    """go-cpp-board 2.1: a killed node leaves raw/<log>.f64 chunks (raw/logs.json) and no node_summary.json: the adapter
+    loads whole rows (a partial last row dropped), rebuilds the summary with the outcome incomplete, and the layout."""
+    out = tmp_path / "d"
+    assert tape_and_compare(out, f"--node-args={FLY}")["pass"]
+    run = out / "cpp"
+    raw = run / "raw"
+    import cpp_arena
+    meta = {"format": "test", "interval_s": 1.0, "logs": {}}
+    for f in raw.glob("*.npy"):
+        a = np.load(f)
+        cols = a.shape[1] if a.ndim == 2 else 1
+        meta["logs"][f.stem] = {"cols": cols, "chunk_rows": 0}
+        data = a.astype("<f8").tobytes()
+        if f.stem == "ticks" and len(a):
+            data += a[-1].astype("<f8").tobytes()[:40]          # a partial row: the kill came mid-write
+        (raw / f"{f.stem}.f64").write_bytes(data)
+        f.unlink()
+    (raw / "logs.json").write_text(json.dumps(meta))
+    s = json.loads((run / "node_summary.json").read_text())
+    (raw / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in s["events"]) + '{"event": "par')
+    (raw / "args.json").write_text(json.dumps(["--mode", "px4cl", "--ref", "R1", "--remote", "stub:0",
+                                               "--charge-fixed", "0.042", "--state-est", "n2b"]))
+    (run / "node_summary.json").unlink()
+    info = cpp_arena.convert(run)
+    assert info["result"]["outcome"] == "incomplete" and "killed" in info["result"]["reason"]
+    assert info["summary_rebuilt"] and info["nmpc"]["solves"] == 60 and info["charge_fixed"] == 0.042
+    assert np.load(run / "ticks.npz")["a"].shape == (60, 44)
+    assert [e["event"] for e in info["events"]] == [e["event"] for e in s["events"]]

@@ -52,7 +52,7 @@ grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHT
       exit 4
     fi
     echo "=== $(date +%H:%M:%S) $STAGE $TAG mode $MODE ref $REF seed $SEED lead $LEAD (attempt $attempt)"
-    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} NODE_IMPL=${NODE_IMPL:-python} CPP_SOLVER=${CPP_SOLVER:-} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
+    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} NODE_IMPL=${NODE_IMPL:-python} CPP_SOLVER=${CPP_SOLVER:-} RECORD_CAMS=${RECORD_CAMS:-0} GPU=${GPU:-0} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
       | grep -E "done:|exit code|already running|job is running|not found" | cut -c1-240
     if ls -d "$LOGS/${STAGE}_${TAG}"_*/arena.json >/dev/null 2>&1; then break; fi
     echo "    no arena.json: not started or aborted; retrying after the wait"

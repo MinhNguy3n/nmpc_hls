@@ -12,6 +12,9 @@ while sim time is advancing on /clock (published by the PC), and one run at a ti
 --out is dropped). During a run it samples the board's CPU load (/proc/stat) and the node's RSS (/proc/PID/status) every
 0.5 s into board_load.json in the run folder. If /clock stops advancing for 10 s (the PC side died), the node is
 stopped (SIGINT, then SIGKILL).
+--node-impl cpp (go-cpp-board 4): the C++ node (x500_node, --cpp-bin, default ~/x500_hil/cpp_build/x500_node) with the
+same arguments, then app/x500/sitl/cpp_arena.py on the run folder (the Python node's layout) before it is returned; the
+implementation is in every status message and in runner_cmd.json. One implementation per runner (per board session).
 It refuses to start if a uXRCE-DDS agent runs on the board (the 6C must be off or TELEM2 unplugged), or if the solve
 server (serve_px4cl.sh: 10.42.0.29:5760 on the board itself) does not report the expected model (overlay-px4cl-w8). It never talks to PX4 or the Pixhawk.
 """
@@ -117,7 +120,13 @@ def main(argv=None) -> int:
                     help="the sim clock the runner watches; /clock_thin when the PC runs clock_relay.py (CLOCK_RELAY=1), "
                          "so the full-rate /clock does not cross the cable for the runner (go-dstress-hilk-retry 3.2 "
                          "step 4). Run commands must use the same topic.")
+    ap.add_argument("--node-impl", choices=("python", "cpp"), default="python",
+                    help="the node to run: arena_node.py (python) or the C++ x500_node (cpp; go-cpp-board 4)")
+    ap.add_argument("--cpp-bin", default=str(HOME / "x500_hil/cpp_build/x500_node"))
     a = ap.parse_args(argv)
+    if a.node_impl == "cpp" and not Path(a.cpp_bin).exists():
+        print(f"REFUSED: {a.cpp_bin} missing (build the C++ node first)")
+        return 1
     ag = agent_running()
     if ag:
         print(f"REFUSED: a uXRCE-DDS agent runs on the board:\n{ag}\n(the 6C must be off or TELEM2 unplugged)")
@@ -167,6 +176,7 @@ def main(argv=None) -> int:
             print(f"[runner {time.strftime('%H:%M:%S')}] {text}", flush=True)
 
         def status(self, d):
+            d = {**d, "node_impl": a.node_impl}
             msg = String()
             msg.data = json.dumps({"t_wall": time.time(), **d})
             self.pub_status.publish(msg)
@@ -227,10 +237,14 @@ def main(argv=None) -> int:
             self.out = RUNS / f"{rid}_{time.strftime('%Y%m%d_%H%M%S')}"
             self.out.mkdir(parents=True)
             args = strip_out([str(x) for x in cmd.get("args", [])]) + ["--out", str(self.out)]
-            (self.out / "runner_cmd.json").write_text(json.dumps({"run_id": rid, "args": args}, indent=1))
+            (self.out / "runner_cmd.json").write_text(json.dumps({"run_id": rid, "args": args,
+                                                                  "node_impl": a.node_impl}, indent=1))
             self.logf = open(self.out / "arena.log", "w")
-            self.proc = subprocess.Popen([sys.executable, "-u", "-B", str(NODE), *args], stdout=self.logf,
-                                         stderr=subprocess.STDOUT, cwd=str(NODE.parent))
+            if a.node_impl == "cpp":
+                cmd_ = [a.cpp_bin, "--points-dir", str(HILK / "app/x500/params/px4cl_points"), *args]
+            else:
+                cmd_ = [sys.executable, "-u", "-B", str(NODE), *args]
+            self.proc = subprocess.Popen(cmd_, stdout=self.logf, stderr=subprocess.STDOUT, cwd=str(NODE.parent))
             self.load, self.cpu0, self.t_start = [], cpu_times(), time.monotonic()
             self.stalled_since = None
             self.status({"state": "running", "run_id": rid, "pid": self.proc.pid})
@@ -319,6 +333,10 @@ def main(argv=None) -> int:
             if rc is None:
                 return
             self.logf.close()
+            if a.node_impl == "cpp":                  # the C++ node's raw logs -> the Python node's layout
+                with open(self.out / "cpp_arena.log", "w") as f:
+                    subprocess.run([sys.executable, "-B", str(HILK / "app/x500/sitl/cpp_arena.py"), str(self.out)],
+                                   stdout=f, stderr=subprocess.STDOUT)
             ld = self.load
             busy = sorted(x[1] for x in ld)
             (self.out / "board_load.json").write_text(json.dumps({

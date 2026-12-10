@@ -1,0 +1,6 @@
+# Recording test (2026-12-09, the user's request: videos of the Gazebo run from several camera angles, the reference
+# drawn beforehand, compared with the flown path). SIL C3N-F2 configuration (Python node, in-process W8 solver), R1
+# seed 6. Run with RECORD_CAMS=1 GPU=1 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0; then
+# python3 app/x500/sitl/render_run_video.py <run>. A recording, not an evaluation run.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+rec_sil c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2

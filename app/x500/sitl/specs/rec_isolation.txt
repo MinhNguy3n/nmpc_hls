@@ -1,0 +1,3 @@
+# isolation test (2026-12-10): the rec_hilk run without recording (RECORD_CAMS=0 GPU=0), to see whether the runner accepts
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+rectest c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2

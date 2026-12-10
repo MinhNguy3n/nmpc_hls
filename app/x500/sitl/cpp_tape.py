@@ -31,6 +31,7 @@ Determinism: time.monotonic, as arena_node reads it, is the replay clock (the pr
 
     python3 cpp_tape.py replay INPUT.npz OUT [--node-args "..."]
     python3 cpp_tape.py bench INPUT.npz OUT [--node-args "..."]
+    python3 cpp_tape.py export-replies INPUT.npz       (writes params/bench/bench_replies_<tag>.npz from the run's logs)
 """
 from __future__ import annotations
 
@@ -347,8 +348,16 @@ class BenchDriver:
             self.subs[kind](m)
 
 
-def bench_replies(meta: dict) -> np.ndarray:
-    """The recorded HIL W8 run's replies by k (replay_inputs' columns: k useq(75) J t_compute_us t_hw_us)."""
+def replies_file(inputs: Path) -> Path:
+    """params/bench/bench_replies_<tag>.npz beside params/bench/bench_<tag>.npz (go-cpp-board 2.4)."""
+    return inputs.with_name(inputs.name.replace("bench_", "bench_replies_", 1))
+
+
+def bench_replies(meta: dict, inputs: Path | None = None) -> np.ndarray:
+    """The recorded HIL W8 run's replies by k (replay_inputs' columns: k useq(75) J t_compute_us t_hw_us): from the
+    staged replies file beside the input when there is one (the board), else from the run in ~/nmpc_sim/logs."""
+    if inputs is not None and replies_file(inputs).exists():
+        return np.load(replies_file(inputs))["replies"]
     run = LOGS / meta["run"]
     so, hl = np.load(run / "solves.npz")["a"], np.load(run / "hil.npz")["a"]
     hl = hl[hl[:, 4] == 0]                                  # completed solves (timeouts have no solves row)
@@ -374,7 +383,7 @@ def run(what: str, inputs: Path, out: Path, node_args: str, pert: dict | None = 
         drv = BenchDriver(inp, rec)
         drv.perturb = pert
         meta = drv.meta
-        replies, model = bench_replies(meta), "px4cl_x500_est_h0_W8_axis"
+        replies, model = bench_replies(meta, inputs), "px4cl_x500_est_h0_W8_axis"
         base = ["--mode", "px4cl", "--ref", meta["ref"], "--yaw-mode", "tangent", "--seed", str(meta["seed"]),
                 "--weights", "8", "--px4cl-point", "x500_est_h0", "--state-est", "n2b", "--gt-off", "--ref-start"]
     fake_ros.install(drv)
@@ -409,7 +418,7 @@ def run(what: str, inputs: Path, out: Path, node_args: str, pert: dict | None = 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=("replay", "bench"))
+    ap.add_argument("what", choices=("replay", "bench", "export-replies"))
     ap.add_argument("inputs")
     ap.add_argument("out")
     ap.add_argument("--node-args", default="", help=f"extra arena_node arguments (the flying ones: '{FLYING_ARGS}')")
@@ -417,7 +426,14 @@ def main(argv=None) -> int:
     ap.add_argument("--drop-seed", type=int, default=1)
     ap.add_argument("--gap", action="append", default=None, metavar="KIND:A:B")
     ap.add_argument("--timeout-ks", default=None, metavar="K1,K2,...")
-    a = ap.parse_args(argv)
+    a = ap.parse_args(argv) if (argv or sys.argv[1:])[:1] != ["export-replies"] else None
+    if a is None:
+        inp = Path((argv or sys.argv[1:])[1])
+        meta = json.loads(str(np.load(inp)["meta"]))
+        r = bench_replies(meta)
+        np.savez_compressed(replies_file(inp), replies=r, run=np.array(meta["run"]))
+        print(f"wrote {replies_file(inp)}: {len(r)} replies from {meta['run']}")
+        return 0
     return run(a.what, Path(a.inputs), Path(a.out), a.node_args,
                {"drop_odom": a.drop_odom, "drop_seed": a.drop_seed if a.drop_odom else None, "gap": a.gap,
                 "timeout_ks": a.timeout_ks})

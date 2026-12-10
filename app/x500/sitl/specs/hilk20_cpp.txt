@@ -1,0 +1,28 @@
+# go-cpp-board 4 (2026-12-09): HIL-K with the C++ node (x500_node on the KV260; the runner started with
+# hilk_start.sh --node-impl cpp), the C3N-F2 configuration (args/c3n_fl2.args: --charge-fixed 0.042; the GC and
+# lean flags are accepted and change nothing in the C++ node), sim time on /clock, the HIL-K defaults. Run with
+# NODE_IMPL=cpp HILK=1 GT_OFF=1 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0 REMOTE=10.42.0.29:5760
+# REMOTE_MODEL=px4cl_x500_est_h0_W8_axis (hilk_client refuses a runner that runs another node).
+# The 20-run block (4.3): primary vs SIL C3N-F2 (c3nf2), descriptive vs the Python HIL-K block hilk2 (same charge,
+# Python node); late ticks attributed by stage. No decode check. Stage hilkC.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+hilkC c3n_R1_seed6 px4cl R1 6 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed6 px4cl R2 6 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed7 px4cl R1 7 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed7 px4cl R2 7 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed8 px4cl R1 8 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed8 px4cl R2 8 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed9 px4cl R1 9 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed9 px4cl R2 9 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed10 px4cl R1 10 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed10 px4cl R2 10 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed11 px4cl R1 11 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed11 px4cl R2 11 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed12 px4cl R1 12 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed12 px4cl R2 12 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed13 px4cl R1 13 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed13 px4cl R2 13 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed14 px4cl R1 14 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed14 px4cl R2 14 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R1_seed15 px4cl R1 15 0.0 8 1 n2b c3n_fl2
+hilkC c3n_R2_seed15 px4cl R2 15 0.0 8 1 n2b c3n_fl2

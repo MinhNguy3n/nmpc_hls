@@ -14,6 +14,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # 1 ulp: found on the slice, xref) (section 2.6)
 set(X500_FP_FLAGS -O2 -ffp-contract=off -fno-fast-math -fno-unsafe-math-optimizations
     -fno-builtin-sin -fno-builtin-cos -fno-builtin-sincos)
+# np.linalg.norm's rounding follows the machine's OpenBLAS ddot (pyarith.hpp np_norm3): AUTO = fused on aarch64
+set(X500_NORM_FMA AUTO CACHE STRING "AUTO, ON or OFF: np.linalg.norm as a fused chain (aarch64 OpenBLAS)")
+if(NOT X500_NORM_FMA STREQUAL "AUTO")
+  if(X500_NORM_FMA)
+    add_compile_definitions(X500_NORM_FMA=1)
+  else()
+    add_compile_definitions(X500_NORM_FMA=0)
+  endif()
+endif()
 set(X500_POINTS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../params/px4cl_points" CACHE PATH "PX4CL model point files")
 
 add_library(x500_core STATIC

@@ -46,6 +46,8 @@ struct Config {
   double hil_max_miss_frac = 0.01, remote_deadline = 0.05, wall_limit = 900.0;
   std::string remote, remote_model, out, gt_topic = "/model/x500_sniff_mocap_0/odometry_gt";
   bool gt_off = false, system_time = false, tick_logs = true, gc_pause_active = false, lean_callbacks = false;
+  bool chunked_logs = false;      // the node: bounded log chunks taken by a writer thread (the harness: all in memory)
+  long test_throw_at_tick = 0;    // TEST ONLY (--test-throw-at-tick K): tick K throws (the crash-path test)
   std::vector<std::string> ignored;  // accepted Python flags that change nothing here
 };
 // The Python node's flags (the C3N-F2 subset); throws std::invalid_argument on anything outside it.
@@ -153,7 +155,8 @@ class NodeCore {
 
   const std::string& phase() const { return phase_; }
   bool done() const { return phase_ == "done"; }
-  std::string summary_json(const std::string& extra) const;  // node_summary.json (the adapter builds arena.json)
+  std::string summary_json(const std::string& extra) const;
+  void drain_events(std::string& out);  // the writer thread: the events not yet written, one JSON object per line  // node_summary.json (the adapter builds arena.json)
   std::vector<Log*> logs();
   long ticks() const { return k_; }
 
@@ -166,6 +169,7 @@ class NodeCore {
   void send(const double p_enu[3], const double* v_enu, double yaw_enu, int source);
   void cmd(int c, double p1 = 0.0, double p2 = 0.0);
   void gap_mark(int kind);
+  void stream_push(const double* row);
   int phase_index() const;
 
   Config c_;
@@ -194,6 +198,13 @@ class NodeCore {
     std::string phase;
   };
   std::vector<Event> events_;
+  mutable std::mutex ev_m_;  // events_: appended by the executor, drained by the writer
+  size_t ev_flushed_ = 0;
+  struct StreamRow {
+    double t, p[3], v[3];
+  };
+  std::deque<StreamRow> stream_ring_;  // the last 40 stream rows (N2b)
+  size_t stream_count_ = 0;
   std::optional<std::pair<std::string, std::string>> result_;
   bool has_hold_ = false;
   double hold_p_[3] = {}, hold_yaw_ = 0;
@@ -222,6 +233,7 @@ class NodeCore {
   std::set<long> hil_missed_, hil_counted_, hil_to_;
   std::vector<std::pair<double, std::string>> contacts_;
   bool seed_sent_ = false;
+  bool body_frame_reported_ = false;
   // the stall report: per kind (0 callback, 1 stream), per phase: (gap_ms, wall, t_sim, phase)
   std::optional<double> gap_last_[2];
   std::map<std::string, std::array<double, 3>> gap_[2];

@@ -72,7 +72,7 @@ def edge_cases() -> list:
 
 def run_checks(inputs: Path) -> dict:
     fails, n = [], {"recorded": 0, "edge": 0}
-    for f in sorted(inputs.glob("bench_*.npz")):
+    for f in sorted(inputs.glob("bench_hilw8_*.npz")):
         ua, ub = B.YawUnwrapper(), B.YawUnwrapper()
         for r in np.load(f)["odom"]:
             x = r[4:16]

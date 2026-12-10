@@ -18,7 +18,10 @@ FILES_X="sitl/arena_node.py sitl/px4_iface.py build_px4cl.py charged_delay.py hi
  sitl/bench_pub.py sitl/lean_check.py params/bench/bench_hilw8_c3n_R1_seed6.npz params/bench/bench_hilw8_c3n_R2_seed6.npz
  params/bench/bench_hilw8_c3n_R1_seed7.npz params/bench/bench_hilw8_c3n_R2_seed7.npz params/bench/bench_hilw8_c3n_R1_seed8.npz
  params/bench/bench_hilw8_c3n_R2_seed8.npz
- sitl/cpp_tape.py sitl/cpp_identity.py sitl/cpp_identity_all.py sitl/cpp_vectors.py sitl/cpp_arena.py"
+ sitl/cpp_tape.py sitl/cpp_identity.py sitl/cpp_identity_all.py sitl/cpp_vectors.py sitl/cpp_arena.py
+ params/bench/bench_replies_hilw8_c3n_R1_seed6.npz params/bench/bench_replies_hilw8_c3n_R2_seed6.npz
+ params/bench/bench_replies_hilw8_c3n_R1_seed7.npz params/bench/bench_replies_hilw8_c3n_R2_seed7.npz
+ params/bench/bench_replies_hilw8_c3n_R1_seed8.npz params/bench/bench_replies_hilw8_c3n_R2_seed8.npz"
 for f in $FILES_X; do [ -f "$X/$f" ] || { echo "missing $X/$f"; exit 1; }; done
 T=$(mktemp -d)
 mkdir -p "$T/app/x500/sitl" "$T/app/x500/params/px4cl_points" "$T/app/x500/params/replay" "$T/app/x500/params/bench" \
@@ -26,7 +29,7 @@ mkdir -p "$T/app/x500/sitl" "$T/app/x500/params/px4cl_points" "$T/app/x500/param
 for f in $FILES_X; do cp "$X/$f" "$T/app/x500/$f"; done
 cp "$K/quadrotor.py" "$T/app/kria-pynq/"
 cp "$K/board_px4cl/hilk_runner.py" "$K/board_px4cl/hilk_start.sh" "$K/board_px4cl/hilk_check.sh" \
-   "$K/board_px4cl/replay_board.sh" "$K/board_px4cl/bench_board.sh" "$K/board_px4cl/cpp_board_check.sh" \
+   "$K/board_px4cl/replay_board.sh" "$K/board_px4cl/bench_board.sh" "$K/board_px4cl/cpp_board_check.sh" "$K/board_px4cl/cpp_session_a.sh" \
    "$T/app/kria-pynq/board_px4cl/"
 # (go-cpp-node 2.4) the C++ node's sources, for the next go's board build (nothing is built or started here)
 (cd "$X" && find cpp -type f \( -name '*.hpp' -o -name '*.cpp' -o -name CMakeLists.txt -o -name package.xml \)) |

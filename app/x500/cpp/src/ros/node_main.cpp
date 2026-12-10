@@ -3,8 +3,10 @@
 // Threads: the executor thread (every subscription and both timers: the core's state is touched by it only) and the
 // solver thread (reads the server's reply, rolls the plan out, hands it over under the plan-store mutex). rclcpp's
 // /clock subscription runs on its own clock thread (NodeOptions use_clock_thread, the default).
-// At exit: OUT/raw/<log>.npy, raw/cbspans.npy + cbspans_kinds.txt, node_summary.json; then run
-// app/x500/sitl/cpp_arena.py OUT for the Python node's layout (arena.json, <log>.npz).
+// Logs (go-cpp-board 2.1): a writer thread appends every log's rows to OUT/raw/<log>.f64 each second (raw/logs.json:
+// the columns), the events to raw/events.jsonl and the threads' CPU to raw/threads.csv; a kill loses at most the last
+// second. At exit (normal, SIGINT/SIGTERM through rclcpp's handler, or an exception, whose text is recorded): the
+// last flush and node_summary.json. Then app/x500/sitl/cpp_arena.py OUT builds the Python node's layout.
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -109,7 +111,7 @@ class Arena : public rclcpp::Node, public Env, public Out {
         link_(link),
         charge_(*cfg.charge_fixed),
         core_(cfg, *this, *this, link, charge_, [this](Job j) { post(std::move(j)); }) {
-    spans_.reserve(4 * 600 * 300);
+    L_spans_.init("cbspans", 4, 1000 * 10 + 64, true);  // ~600 callbacks/s at most; 10 s of chunk
     idle0_ = cpuidle();
     idle0_t_ = mono_s();
     const auto q = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort().transient_local();  // px4_iface.px4_qos
@@ -204,7 +206,10 @@ class Arena : public rclcpp::Node, public Env, public Out {
         throw std::runtime_error("HIL: the server reports model=" + core_.hil_model + ", not " + cfg_.remote_model +
                                  ": refusing to run");
     }
-    worker_ = std::thread([this] { work(); });
+    worker_ = std::thread([this] {
+      name_this_thread("x500_solver");
+      work();
+    });
     tick_timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(TS),
                                        wrap0("timer 50 ms (tick)", [this] { core_.tick(); }));
     stream_timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(1.0 / STREAM_HZ),
@@ -293,15 +298,26 @@ class Arena : public rclcpp::Node, public Env, public Out {
     if (worker_.joinable()) worker_.join();
   }
 
-  void write(const std::string& out, const std::vector<std::string>& argv, double t_wall0) {
+  // the writer thread: started once the node exists (OUT/raw); the kinds of cbspans are known by then
+  void start_writer(const std::string& out, const std::vector<std::string>& argv) {
     mkdir(out.c_str(), 0755);
     mkdir((out + "/raw").c_str(), 0755);
-    for (Log* l : core_.logs()) write_npy(out + "/raw/" + l->name + ".npy", *l);
-    Log sp("cbspans", 4, 0);
-    sp.data = spans_;
-    write_npy(out + "/raw/cbspans.npy", sp);
+    {  // the arguments, at start (cpp_arena.py needs them when a killed run left no node_summary.json)
+      std::ofstream af(out + "/raw/args.json");
+      af << "[";
+      for (size_t i = 0; i < argv.size(); i++) af << (i ? ", " : "") << Json::esc(argv[i]);
+      af << "]\n";
+    }
+    std::vector<Log*> ls = core_.logs();
+    ls.push_back(&L_spans_);
+    writer_ = std::make_unique<LogWriter>(out + "/raw", ls, 1.0, [this](std::string& o) { core_.drain_events(o); });
     std::ofstream kf(out + "/raw/cbspans_kinds.txt");
     for (const auto& k : kinds_) kf << k << "\n";
+    writer_->start();
+  }
+
+  void write(const std::string& out, const std::vector<std::string>& argv, double t_wall0, const std::string& error) {
+    if (writer_) writer_->stop();  // the last flush
     // extras: args, RSS at the end, cpuidle (as arena_node's diag_config), threads
     std::ostringstream e;
     e << ",\n \"args\": [";
@@ -351,9 +367,15 @@ class Arena : public rclcpp::Node, public Env, public Out {
       for (const auto& t : tot) e << (i++ ? ", " : "") << Json::esc(t.first) << ": " << Json::num(t.second / dt);
       e << "}, \"seconds\": " << Json::num(dt) << "}";
     }
-    e << ",\n \"threads\": \"executor (single-threaded: subscriptions, tick, stream) + solver thread; rclcpp clock "
-         "thread for /clock\", \"t_wall0\": "
-      << Json::num(t_wall0) << ", \"link_timeouts\": " << link_.timeouts;
+    e << ",\n \"threads\": \"executor (single-threaded: subscriptions, tick, stream; this process's main thread "
+         "x500_node) + x500_solver + x500_writer; rclcpp's clock thread for /clock (per-thread CPU: raw/threads.csv)\", "
+         "\"t_wall0\": "
+      << Json::num(t_wall0) << ", \"link_timeouts\": " << link_.timeouts << ",\n \"writer\": {\"interval_s\": 1.0, "
+      << "\"flushes\": " << (writer_ ? writer_->flushes() : 0) << ", \"max_flush_ms\": "
+      << Json::num(writer_ ? writer_->max_flush_ms() : 0.0) << ", \"thread_cpu_s\": "
+      << Json::num(writer_ ? writer_->cpu_s() : 0.0) << ", \"cbspans_rows\": " << L_spans_.total_rows()
+      << ", \"cbspans_dropped\": " << L_spans_.dropped_rows() << "},\n \"error\": "
+      << (error.empty() ? std::string("null") : Json::esc(error));
     std::ofstream(out + "/node_summary.json") << core_.summary_json(e.str());
   }
 
@@ -367,7 +389,7 @@ class Arena : public rclcpp::Node, public Env, public Out {
       const double t0 = mono_s(), c0 = clk(CLOCK_THREAD_CPUTIME_ID);
       core_.callback_mark();
       f(*m);
-      spans_.insert(spans_.end(), {t0, mono_s(), kid, clk(CLOCK_THREAD_CPUTIME_ID) - c0});
+      L_spans_.add({t0, mono_s(), kid, clk(CLOCK_THREAD_CPUTIME_ID) - c0});
     };
   }
   template <class F>
@@ -378,7 +400,7 @@ class Arena : public rclcpp::Node, public Env, public Out {
       const double t0 = mono_s(), c0 = clk(CLOCK_THREAD_CPUTIME_ID);
       core_.callback_mark();
       f();
-      spans_.insert(spans_.end(), {t0, mono_s(), kid, clk(CLOCK_THREAD_CPUTIME_ID) - c0});
+      L_spans_.add({t0, mono_s(), kid, clk(CLOCK_THREAD_CPUTIME_ID) - c0});
     };
   }
 
@@ -417,8 +439,9 @@ class Arena : public rclcpp::Node, public Env, public Out {
   TcpLink& link_;
   FixedCharge charge_;
   NodeCore core_;
-  std::vector<double> spans_;
+  Log L_spans_;
   std::vector<std::string> kinds_;
+  std::unique_ptr<LogWriter> writer_;
   std::map<std::string, std::map<std::string, std::pair<bool, long>>> idle0_;
   double idle0_t_ = 0;
   rclcpp::Subscription<VehicleOdometry>::SharedPtr sub_odom_;
@@ -464,25 +487,42 @@ int main(int argc, char** argv) {
     rclcpp::shutdown();
     return 2;
   }
+  cfg.chunked_logs = true;
+  name_this_thread("x500_node");
   int rc = 2;
+  std::unique_ptr<TcpLink> link;
+  std::shared_ptr<Arena> node;
+  double t_wall0 = mono_s();
   try {
-    TcpLink link(cfg.remote, cfg.remote_deadline);
-    auto node = std::make_shared<Arena>(cfg, link);
+    link = std::make_unique<TcpLink>(cfg.remote, cfg.remote_deadline);
+    node = std::make_shared<Arena>(cfg, *link);
+    node->start_writer(cfg.out, args);
     rclcpp::executors::SingleThreadedExecutor ex;
     ex.add_node(node);
-    const double t_wall0 = mono_s();
+    t_wall0 = mono_s();
     node->core().set_wall0(t_wall0);
     while (rclcpp::ok() && !node->core().done() && mono_s() - t_wall0 < cfg.wall_limit)
       ex.spin_once(std::chrono::milliseconds(10));
-    if (!node->core().done()) node->core().finish("incomplete", "wall-time limit " + py_repr(cfg.wall_limit) + " s");
+    if (!node->core().done())
+      node->core().finish("incomplete", rclcpp::ok() ? "wall-time limit " + py_repr(cfg.wall_limit) + " s"
+                                                     : std::string("stopped by a signal (SIGINT/SIGTERM)"));
     node->stop_worker();
-    node->write(cfg.out, args, t_wall0);
+    node->write(cfg.out, args, t_wall0, "");
     const std::string s = node->core().summary_json("");
     rc = s.find("\"outcome\": \"complete\"") != std::string::npos ? 0 : 2;
     ex.remove_node(node);
   } catch (const std::exception& e) {
     std::fprintf(stderr, "x500_node: %s\n", e.what());
     rc = 1;
+    if (node) {  // the crash path: what was logged so far, and the exception in node_summary.json
+      try {
+        node->core().finish("incomplete", std::string("node exception: ") + e.what());
+        node->stop_worker();
+        node->write(cfg.out, args, t_wall0, e.what());
+      } catch (const std::exception& e2) {
+        std::fprintf(stderr, "x500_node: writing the logs after the exception failed: %s\n", e2.what());
+      }
+    }
   }
   rclcpp::shutdown();
   return rc;

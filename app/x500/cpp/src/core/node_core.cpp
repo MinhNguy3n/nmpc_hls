@@ -72,6 +72,7 @@ Config parse_args(const std::vector<std::string>& in, bool allow_drawn) {
     else if (f == "--gt-off") c.gt_off = true;
     else if (f == "--charge-fixed") c.charge_fixed = to_f(val());
     else if (f == "--no-tick-logs") c.tick_logs = false;
+    else if (f == "--test-throw-at-tick") c.test_throw_at_tick = to_i(val());  // TEST ONLY: the crash path
     else if (f == "--gc-pause-active") {
       c.gc_pause_active = true;
       c.ignored.push_back(f);
@@ -134,27 +135,29 @@ Point load_point(const std::string& path) {
 }
 
 // ------------------------------------------------------------------------------------------------ construction
-static size_t rows_for(double seconds, double hz) { return static_cast<size_t>(seconds * hz * 1.5) + 64; }
 
 NodeCore::NodeCore(const Config& cfg, Env& env, Out& out, Link& link, ChargeSource& charge,
                    std::function<void(Job)> post)
     : c_(cfg), env_(env), out_(out), link_(link), charge_(charge), post_(std::move(post)), consts_(cfg.point),
       u_scale_(cfg.point.u_scale()), r2_(ref::is_r2(cfg.ref)), n2b_(cfg.state_est == "n2b") {
-  const double run_s = 200.0;  // a run is ~70 s of node time; reserve for 200 s
-  L_odom_raw = Log("odom_raw", 19, rows_for(run_s, 100));
-  L_stream = Log("stream", 11, rows_for(run_s, 50));
-  L_ticks = Log("ticks", 44, rows_for(60, 20));
-  L_status = Log("status", 4, 256);
-  L_fs = Log("fs", 3, 256);
-  L_solves = Log("solves", 546, rows_for(60, 20));
-  L_tickx = Log("tickx", 14, rows_for(60, 20));
-  L_lpos = Log("lpos", 3, rows_for(run_s, 50));
-  L_timesync = Log("timesync", 6, rows_for(run_s, 10));
-  L_mocap = Log("mocap", 3, rows_for(run_s, 100));
-  L_stages = Log("stages", 14, rows_for(60, 20));
-  L_hil = Log("hil", 8, rows_for(60, 20));
-  L_gt = Log("gt", 8, rows_for(run_s, 260));
-  L_uplink = Log("uplink", 2, 4);
+  // bounded (the node, a writer thread takes the chunks): rows for 10 s at the highest expected rate, never
+  // reallocated; unbounded (the harness): every row in memory, a first reserve for 200 s of a run
+  const bool b = cfg.chunked_logs;
+  auto rows = [b](double hz) { return b ? static_cast<size_t>(hz * 10.0) + 16 : static_cast<size_t>(hz * 200.0) + 64; };
+  L_odom_raw.init("odom_raw", 19, rows(250), b);
+  L_stream.init("stream", 11, rows(100), b);
+  L_ticks.init("ticks", 44, rows(40), b);
+  L_status.init("status", 4, rows(20), b);
+  L_fs.init("fs", 3, rows(20), b);
+  L_solves.init("solves", 546, rows(40), b);
+  L_tickx.init("tickx", 14, rows(40), b);
+  L_lpos.init("lpos", 3, rows(250), b);
+  L_timesync.init("timesync", 6, rows(50), b);
+  L_mocap.init("mocap", 3, rows(250), b);
+  L_stages.init("stages", 14, rows(40), b);
+  L_hil.init("hil", 8, rows(40), b);
+  L_gt.init("gt", 8, rows(500), b);
+  L_uplink.init("uplink", 2, rows(1), b);
   // start_pose: ref_at(ref, 0).p, .yaw
   const V3 p0 = ref::ref_p(r2_, 0.0);
   for (int i = 0; i < 3; i++) p_start_[i] = p0[i];
@@ -207,6 +210,10 @@ void NodeCore::callback_mark() { gap_mark(0); }
 void NodeCore::on_odom(const OdomIn& m) {
   const double t_avail = env_.now();
   State s = odometry_lean(m, unwrap_);
+  if (!s.valid && !body_frame_reported_ && s.reason == REFUSED_BODY_FRAME) {
+    body_frame_reported_ = true;
+    event(std::string("odometry: ") + REFUSED_BODY_FRAME);
+  }
   state_ = s;
   t_odom_recv_ = t_avail;
   if (s.valid) {  // cl: always
@@ -273,8 +280,32 @@ void NodeCore::on_gt(const GtIn& m) {
 
 // ------------------------------------------------------------------------------------------------ helpers
 void NodeCore::event(const std::string& name) {
-  events_.push_back({name, env_.now(), env_.mono(), phase_});
+  {
+    std::lock_guard<std::mutex> g(ev_m_);
+    events_.push_back({name, env_.now(), env_.mono(), phase_});
+  }
   env_.info(name);
+}
+
+void NodeCore::stream_push(const double* r) {
+  StreamRow x;
+  x.t = r[0];
+  for (int j = 0; j < 3; j++) {
+    x.p[j] = r[4 + j];
+    x.v[j] = r[7 + j];
+  }
+  stream_ring_.push_back(x);
+  if (stream_ring_.size() > 40) stream_ring_.pop_front();
+  stream_count_++;
+}
+
+void NodeCore::drain_events(std::string& out) {
+  std::lock_guard<std::mutex> g(ev_m_);
+  for (; ev_flushed_ < events_.size(); ev_flushed_++) {
+    const auto& e = events_[ev_flushed_];
+    out += "{\"event\": " + Json::esc(e.name) + ", \"t_sim\": " + Json::num(e.t_sim) + ", \"wall\": " +
+           Json::num(e.wall) + ", \"phase\": " + Json::esc(e.phase) + "}\n";
+  }
 }
 
 void NodeCore::set_phase(const std::string& ph) {
@@ -320,8 +351,10 @@ void NodeCore::send(const double p_enu[3], const double* v_enu, double yaw_enu, 
     last_sp_v_[i] = v_enu ? v_enu[i] : 0.0;
   }
   const double* vv = v_enu ? v_enu : NAN3;
-  L_stream.add({env_.now(), env_.mono(), static_cast<double>(phase_index()), static_cast<double>(source), p_enu[0],
-                p_enu[1], p_enu[2], vv[0], vv[1], vv[2], yaw_enu});
+  const double row[11] = {env_.now(), env_.mono(), static_cast<double>(phase_index()), static_cast<double>(source),
+                          p_enu[0], p_enu[1], p_enu[2], vv[0], vv[1], vv[2], yaw_enu};
+  L_stream.add(row, 11);
+  stream_push(row);
 }
 
 void NodeCore::finish(const std::string& outcome, const std::string& reason) {
@@ -333,7 +366,10 @@ void NodeCore::finish(const std::string& outcome, const std::string& reason) {
 }
 
 void NodeCore::replay_go_active(const std::vector<std::vector<double>>& stream0, double t_active) {
-  for (const auto& r : stream0) L_stream.add(r.data(), static_cast<int>(r.size()));
+  for (const auto& r : stream0) {
+    L_stream.add(r.data(), static_cast<int>(r.size()));
+    stream_push(r.data());
+  }
   const auto& last = stream0.back();
   for (int i = 0; i < 3; i++) {
     last_sp_p_[i] = last[4 + i];
@@ -353,18 +389,16 @@ void NodeCore::replay_go_active(const std::vector<std::vector<double>>& stream0,
 
 // ------------------------------------------------------------------------------------------------ the tick
 bool NodeCore::n2b_x_pred(double t_meas, double t_apply, const double psp[3], X12& out) {
-  const size_t ns = L_stream.rows();
-  if (phist_.size() < 2 || acc_buf_.size() < 2 || ns < 2) return false;
-  const size_t n0 = ns > 40 ? ns - 40 : 0;
+  // logs["stream"][-40:]: the last 40 stream rows, kept in their own ring (the log itself is written out in chunks)
+  if (phist_.size() < 2 || acc_buf_.size() < 2 || stream_count_ < 2) return false;
   std::vector<double> ts_, ps_, vs_;
   ts_.reserve(80);
   ps_.reserve(240);
   vs_.reserve(240);
-  for (size_t i = n0; i < ns; i++) {
-    const double* r = L_stream.row(i);
-    ts_.push_back(r[0] + 0.0);  // + stream_lead
-    for (int j = 0; j < 3; j++) ps_.push_back(r[4 + j]);
-    for (int j = 0; j < 3; j++) vs_.push_back(nan_to_num(r[7 + j]));
+  for (const auto& r : stream_ring_) {
+    ts_.push_back(r.t + 0.0);  // + stream_lead
+    for (int j = 0; j < 3; j++) ps_.push_back(r.p[j]);
+    for (int j = 0; j < 3; j++) vs_.push_back(nan_to_num(r.v[j]));
   }
   std::map<long, std::pair<std::shared_ptr<const Plan>, double>> plans;
   std::map<long, double> expected;
@@ -422,6 +456,8 @@ void NodeCore::tick() {
   const double now = env_.now();
   k_ += 1;
   const long k = k_;
+  if (c_.test_throw_at_tick > 0 && k == c_.test_throw_at_tick)  // TEST ONLY (--test-throw-at-tick): the crash path
+    throw std::runtime_error("test-only exception injected at tick " + std::to_string(k));
   const double t_meas = static_cast<double>(state_->t_sample_us) * 1e-6;
   const double odom_age = now - t_meas;
   const double acc_age = acc_buf_.empty() ? INFINITY : now - acc_buf_.back().t;
@@ -744,8 +780,8 @@ void NodeCore::stream() {
     bool ok = false;
     if (valid) {
       const double d0 = x9[0] - p_start_[0], d1 = x9[1] - p_start_[1], d2 = x9[2] - p_start_[2];
-      const double n_p = std::sqrt(d0 * d0 + d1 * d1 + d2 * d2);  // np.linalg.norm (checked: section 4.3)
-      const double n_v = std::sqrt(x9[6] * x9[6] + x9[7] * x9[7] + x9[8] * x9[8]);
+      const double n_p = np_norm3(d0, d1, d2);  // np.linalg.norm (OpenBLAS ddot; per architecture, pyarith.hpp)
+      const double n_v = np_norm3(x9[6], x9[7], x9[8]);
       ok = n_p < SETTLE_POS && n_v < SETTLE_VEL;
     }
     if (ok)
@@ -808,6 +844,7 @@ std::string NodeCore::summary_json(const std::string& extra) const {
     o << "{\"outcome\": " << S(result_->first) << ", \"reason\": " << S(result_->second) << "}";
   else
     o << "null";
+  std::lock_guard<std::mutex> evg(ev_m_);
   o << ",\n \"events\": [";
   for (size_t i = 0; i < events_.size(); i++) {
     const auto& e = events_[i];
@@ -822,7 +859,7 @@ std::string NodeCore::summary_json(const std::string& extra) const {
   o << "}, \"min_fence_margin\": " << J(sup_.min_fence_margin) << ", \"min_safety_margin\": "
     << J(sup_.min_safety_margin) << ", \"max_tilt_deg\": " << J(sup_.max_tilt_deg) << "},\n";
   o << " \"nmpc\": {\"ticks\": " << k_ << ", \"missed_deadlines\": " << missed_ << ", \"overruns_skipped\": "
-    << overruns_ << ", \"solves\": " << L_ticks.rows() << "},\n";
+    << overruns_ << ", \"solves\": " << L_ticks.total_rows() << "},\n";
   o << " \"hil_counts\": {\"backend\": " << S(hil_backend) << ", \"model\": " << S(hil_model)
     << ", \"config\": " << hil_config << ", \"ticks\": " << k_ << ", \"missed_ticks\": " << hil_missed_.size()
     << ", \"timeouts\": " << hil_timeouts_ << ", \"late_after_t_apply\": " << hil_late_
@@ -856,6 +893,14 @@ std::string NodeCore::summary_json(const std::string& extra) const {
   for (const auto& kv : rss_points_)
     o << (i++ ? ", " : "") << S(kv.first) << ": {\"rss_kb\": " << kv.second.rss_kb
       << ", \"t_sim\": " << J(kv.second.t_sim) << ", \"gc_freeze_count\": 0}";
+  o << "},\n \"logs\": {";
+  {
+    const auto ls = const_cast<NodeCore*>(this)->logs();
+    for (size_t j = 0; j < ls.size(); j++)
+      o << (j ? ", " : "") << Json::esc(ls[j]->name) << ": {\"rows\": " << ls[j]->total_rows()
+        << ", \"dropped_rows\": " << ls[j]->dropped_rows() << ", \"bounded_chunk_rows\": "
+        << (ls[j]->bounded() ? ls[j]->capacity_values() / ls[j]->cols : 0) << "}";
+  }
   o << "},\n \"ignored_flags\": [";
   for (size_t j = 0; j < c_.ignored.size(); j++) o << (j ? ", " : "") << S(c_.ignored[j]);
   o << "]" << extra << "\n}\n";

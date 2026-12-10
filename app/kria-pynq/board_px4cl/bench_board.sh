@@ -6,6 +6,9 @@
 #     val42      the charge validation (go-charge46-hilk 3.1): --lean-callbacks, --charge-fixed 0.042, R2 seed 7, R1 seed 8,
 #                R2 seed 8 (inputs not used to set the value); gates at 42 ms; each must pass
 #     one        one run: REF SEED, with NODE_ARGS added (CHARGE=s overrides the 0.037 solve charge)
+#     cpp        (go-cpp-board 3.3) the C++ node (x500_node, built in ~/x500_hil/cpp_build; CPP_BIN overrides) with the
+#                same flags, --charge-fixed 0.042, all six inputs (R1, R2 x seeds 6-8); then cpp_arena.py (the Python
+#                node's layout); gates at 42 ms; each must pass. cppone REF SEED: one C++ run
 # The node (arena_node.py) runs under real rclpy on system time (--system-time, no /clock), live against the W8
 # server (serve_px4cl.sh overlay-px4cl-w8 must be running), with the HIL-K arguments and the fixed charge. Its inputs:
 # bench_pub.py on this board (odometry 100 Hz, local position 50 Hz, status, failsafe, land detected; a recorded HIL
@@ -28,18 +31,23 @@ case "$MODE" in
   opt2)     RUNS=("R1 6" "R2 6" "R1 7"); EXTRA="--lean-callbacks"; CHARGE=0.037 ;;
   val42)    RUNS=("R2 7" "R1 8" "R2 8"); EXTRA="--lean-callbacks"; CHARGE=0.042 ;;   # (go-charge46-hilk 3.1)
   one)      RUNS=("${2:?REF} ${3:?SEED}"); EXTRA="${4:-}"; CHARGE=${CHARGE:-0.037} ;;
-  *) echo "usage: bench_board.sh baseline|opt2|val42|one REF SEED [NODE_ARGS]"; exit 1 ;;
+  cpp)      RUNS=("R1 6" "R2 6" "R1 7" "R2 7" "R1 8" "R2 8"); EXTRA="--lean-callbacks"; CHARGE=0.042 ;;  # go-cpp-board 3.3
+  cppone)   RUNS=("${2:?REF} ${3:?SEED}"); EXTRA="--lean-callbacks ${4:-}"; CHARGE=${CHARGE:-0.042} ;;
+  *) echo "usage: bench_board.sh baseline|opt2|val42|one|cpp|cppone REF SEED [NODE_ARGS]"; exit 1 ;;
 esac
+NODE_IMPL=python; case "$MODE" in cpp|cppone) NODE_IMPL=cpp ;; esac
+CPP_BIN=${CPP_BIN:-$HOME/x500_hil/cpp_build/x500_node}
 APP=${APP:-$HOME/x500_hil/hilk/app/x500}
 SERVER=${SERVER:-10.42.0.29:5760}
 EXPECT_MODEL=${EXPECT_MODEL-px4cl_x500_est_h0_W8_axis}
 OUTROOT=${OUTROOT:-$HOME/x500_hil/bench_runs}
 [ -f "$APP/sitl/bench_pub.py" ] || { echo "missing $APP/sitl/bench_pub.py: stage first (stage_hilk.sh)"; exit 1; }
+if [ "$NODE_IMPL" = cpp ] && [ ! -x "$CPP_BIN" ]; then echo "missing $CPP_BIN: build the C++ node first"; exit 1; fi
 if pgrep -af '[M]icroXRCEAgent|[m]icro-xrce-dds-agent|[m]icroxrce' >/dev/null; then
   echo "REFUSED: a uXRCE-DDS agent runs (the 6C must be off or TELEM2 unplugged)"; exit 1
 fi
-if pgrep -af '[g]z sim|[a]rena_node.py|[h]ilk_runner.py|[b]ench_pub.py' >/dev/null; then
-  echo "REFUSED: Gazebo, an arena_node, hilk_runner or bench_pub runs; stop it first"; exit 1
+if pgrep -af '[g]z sim|[a]rena_node.py|[h]ilk_runner.py|[b]ench_pub.py|[x]500_node' >/dev/null; then
+  echo "REFUSED: Gazebo, an arena_node or x500_node, hilk_runner or bench_pub runs; stop it first"; exit 1
 fi
 python3 - "$SERVER" "$EXPECT_MODEL" <<'EOF' || { echo "REFUSED: no W8 solve server on $SERVER (start serve_px4cl.sh overlay-px4cl-w8)"; exit 1; }
 import socket, sys
@@ -68,13 +76,20 @@ for RS in "${RUNS[@]}"; do
   if [ ! -f "$D/.ready" ]; then
     wait $PUB; tail -3 "$D/bench_pub.log"; echo "STOPPED: bench_pub refused or failed (log above)"; exit 1
   fi
-  PROF=(); [ -n "${NODE_PROFILE:-}" ] && PROF=(-m cProfile -o "$D/node.prof")   # (PC dry runs: profile the node)
-  python3 -u -B "${PROF[@]}" "$APP/sitl/arena_node.py" --mode px4cl --ref "$REF" --yaw-mode tangent --seed "$SEED" --solver float \
+  NODE_FLAGS=(--mode px4cl --ref "$REF" --yaw-mode tangent --seed "$SEED" --solver float \
     --charge-mode board_distribution --duration 60 --stall-at 0 --stall-s 1.0 --lead 0.0 --weights 8 \
     --px4cl-point x500_est_h0 --gt-topic /model/x500_est_mocap_0/odometry_gt --gt-off --remote "$SERVER" $RM \
-    --ref-start --state-est n2b --charge-fixed "$CHARGE" --gc-pause-active --system-time $EXTRA --out "$D" \
-    > "$D/arena.log" 2>&1
-  echo "    node exit $? ($(grep -o 'done: [a-z]*' "$D/arena.log" | tail -1))"
+    --ref-start --state-est n2b --charge-fixed "$CHARGE" --gc-pause-active --system-time $EXTRA --out "$D")
+  if [ "$NODE_IMPL" = cpp ]; then
+    "$CPP_BIN" --points-dir "$APP/params/px4cl_points" "${NODE_FLAGS[@]}" > "$D/arena.log" 2>&1
+    NODE_RC=$?
+    python3 -B "$APP/sitl/cpp_arena.py" "$D" >> "$D/arena.log" 2>&1 || echo "    cpp_arena.py failed (see $D/arena.log)"
+  else
+    PROF=(); [ -n "${NODE_PROFILE:-}" ] && PROF=(-m cProfile -o "$D/node.prof")   # (PC dry runs: profile the node)
+    python3 -u -B "${PROF[@]}" "$APP/sitl/arena_node.py" "${NODE_FLAGS[@]}" > "$D/arena.log" 2>&1
+    NODE_RC=$?
+  fi
+  echo "    node exit $NODE_RC ($(grep -o 'done: [a-z]*' "$D/arena.log" | tail -1))"
   kill -INT $PUB 2>/dev/null; wait $PUB
   tail -1 "$D/bench_pub.log"
 done
