@@ -120,11 +120,13 @@ int main(int argc, char** argv) {
   }
   std::string points_dir = X500_POINTS_DIR, extra_args;
   bool reuse_replies = false;  // (go-step4-readiness 3.2) a tick beyond the recorded replies gets the last one
+  long solver_dead_at = -1;    // (go-session0-fixes 2.2) from tick K on the solver thread is dead: no reply completes
   for (int i = 3; i < argc; i++) {
     const std::string s = argv[i];
     if (s == "--points-dir" && i + 1 < argc) points_dir = argv[++i];
     else if (s == "--extra-args" && i + 1 < argc) extra_args = argv[++i];
     else if (s == "--reuse-replies") reuse_replies = true;
+    else if (s == "--solver-dead-at" && i + 1 < argc) solver_dead_at = std::atol(argv[++i]);
   }
   const std::string out = argv[2];
   mkdir(out.c_str(), 0755);
@@ -190,6 +192,7 @@ int main(int argc, char** argv) {
   // a fixed charge: the node's own (the tape's draws are that constant); a drawn one (node_replay's defaults): the tape's
   ChargeSource& ch = (cfg.charge_fixed || charges.v.empty()) ? static_cast<ChargeSource&>(fixed) : charges;
   std::vector<Job> posted;
+  bool solver_died = false;
   NodeCore node(cfg, env, pubs, link, ch, [&](Job j) { posted.push_back(std::move(j)); });
   // the HIL link's config line and the node's init event (arena_node: "HIL: solver ...")
   {
@@ -263,6 +266,13 @@ int main(int argc, char** argv) {
         node.callback_mark();
         node.tick();
         for (const Job& j : posted) {
+          if (solver_dead_at >= 0 && j.k >= solver_dead_at) {  // the shell's solver thread ended: never completed
+            if (!solver_died) {
+              solver_died = true;
+              node.solver_died("server: error (harness: --solver-dead-at " + std::to_string(solver_dead_at) + ")");
+            }
+            continue;
+          }
           auto it = replies.find(j.k);
           if (it == replies.end() && reuse_replies && !replies.empty()) it = std::prev(replies.end());
           if (it == replies.end()) throw std::runtime_error("no reply for k " + std::to_string(j.k));

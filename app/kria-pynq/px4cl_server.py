@@ -146,14 +146,30 @@ def make_backend(a):
 
 def serve_connection(conn, backend, log, inject=None, stamps=True):
     conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    f = conn.makefile("rw", buffering=1, newline="\n")
+    # (go-session0-fixes 2.1, 2026-12-10) a binary reader and a SEPARATE binary writer: the former text-mode
+    # makefile("rw") lost queued requests on Python 3.10 (TextIOWrapper.write() discards the decoded read-ahead), so
+    # after a stall of more than one tick the next request was read from its middle ("expected 391 values, got N").
+    # The framing, the config line and the "end" lines are unchanged.
+    rf = conn.makefile("rb")
+    wf = conn.makefile("wb")
+
+    class _W:                                      # the text interface the code below writes through
+        @staticmethod
+        def write(text):
+            wf.write(text.encode())
+
+        @staticmethod
+        def flush():
+            wf.flush()
+    f = _W()
     c = backend.config
     extra = f" rng=free-running model={backend.model_name}" if backend.name == "overlay" else ""
     f.write(f"config {c[0]} {c[1]} {c[2]} {c[3]} backend={backend.name}{extra}\n")
     f.flush()
     n = 0
-    for line in f:
+    for raw in rf:
         t_recv = time.monotonic()                  # the request line fully read (go-rtt-diagnostic-session 3.1)
+        line = raw.decode()
         parts = line.split()
         if not parts:
             continue

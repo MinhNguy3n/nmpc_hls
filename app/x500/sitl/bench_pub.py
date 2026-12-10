@@ -10,7 +10,15 @@ Safety: it refuses (exit 2) if a uXRCE-DDS agent runs, or if any /fmu/in/* subsc
 exists (a PX4 or agent somewhere on the network would take the node's setpoints).
 
     python3 bench_pub.py INPUT.npz --out DIR [--ready-file F] [--wait-node 120]
+                         [--sysid N] [--no-mocap] [--timesync HZ] [--loop N]
       writes DIR/bench_pub.json (achieved rates, lateness, the sink's counts) and DIR/bench_pub.npz
+
+Step-4 rehearsal options (go-step4-lab 2.2: a dry run on the board with no Pixhawk and no PC, localhost-only):
+  --sysid N      vehicle_status.system_id (the 6C has 2; default 1, as before)
+  --no-mocap     do not wait for the PC's mocap publisher (step 4 has no mocap)
+  --timesync HZ  also publish /fmu/out/timesync_status at HZ (PX4's export is rate-limited to 10 Hz): a synthetic one
+                 (estimated offset 0, RTT 4 ms), so that the node's subscription is exercised
+  --loop N       play the input N times back to back (each about 62 s), for a dry run longer than one input
 """
 from __future__ import annotations
 
@@ -48,7 +56,8 @@ def node_pid() -> int | None:
     for d in Path("/proc").iterdir():
         if d.name.isdigit():
             try:
-                if b"arena_node.py" in (d / "cmdline").read_bytes() and d.name != str(os.getpid()):
+                cl = (d / "cmdline").read_bytes()
+                if (b"arena_node.py" in cl or b"x500_node" in cl) and d.name != str(os.getpid()):
                     return int(d.name)
             except OSError:
                 pass
@@ -72,6 +81,10 @@ def main(argv=None) -> int:
     ap.add_argument("--ready-file", default=None, help="touched once the safety checks pass and the sink exists")
     ap.add_argument("--wait-node", type=float, default=120.0, help="s to wait for the node's odometry subscription")
     ap.add_argument("--lead-s", type=float, default=1.0, help="s between the node seen and the first message")
+    ap.add_argument("--sysid", type=int, default=1, help="vehicle_status.system_id (the 6C: 2)")
+    ap.add_argument("--no-mocap", action="store_true", help="do not wait for the PC's mocap publisher")
+    ap.add_argument("--timesync", type=float, default=0.0, help="Hz of a synthetic /fmu/out/timesync_status (0: none)")
+    ap.add_argument("--loop", type=int, default=1, help="play the input N times back to back")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -89,7 +102,7 @@ def main(argv=None) -> int:
     import rclpy
     from rclpy.executors import SingleThreadedExecutor
     from std_msgs.msg import String
-    from px4_msgs.msg import (FailsafeFlags, OffboardControlMode, TrajectorySetpoint, VehicleCommand,
+    from px4_msgs.msg import (FailsafeFlags, OffboardControlMode, TimesyncStatus, TrajectorySetpoint, VehicleCommand,
                               VehicleLandDetected, VehicleLocalPosition, VehicleOdometry, VehicleStatus)
     rclpy.init()
     node = rclpy.create_node("bench_pub")
@@ -114,6 +127,9 @@ def main(argv=None) -> int:
             "status": node.create_publisher(VehicleStatus, T["status"], q),
             "fs": node.create_publisher(FailsafeFlags, T["fs"], q),
             "land": node.create_publisher(VehicleLandDetected, T["land"], q)}
+    if a.timesync > 0:
+        T["ts"] = I.msg_topic("/fmu/out/timesync_status", TimesyncStatus)
+        pubs["ts"] = node.create_publisher(TimesyncStatus, T["ts"], q)
     sync = node.create_publisher(String, "/bench/sync", 10)
     sink = {}                                                 # topic -> receive times (monotonic)
     for cls, base in ((TrajectorySetpoint, "/fmu/in/trajectory_setpoint"),
@@ -153,7 +169,7 @@ def main(argv=None) -> int:
                                        v_xy_valid=True, v_z_valid=True)
             st_ = (r[1], r[1])
         elif kind == "status":
-            msg = VehicleStatus(nav_state=int(r[1]), arming_state=int(r[2]), failsafe=bool(r[3]), system_id=1,
+            msg = VehicleStatus(nav_state=int(r[1]), arming_state=int(r[2]), failsafe=bool(r[3]), system_id=a.sysid,
                                 component_id=1,
                                 pre_flight_checks_pass=True)
             st_ = (r[0], None)
@@ -164,9 +180,19 @@ def main(argv=None) -> int:
             msg = VehicleLandDetected(landed=bool(r[1]))
             st_ = (r[0], None)
         built.append((t, kind, msg, st_))
-    print(f"bench_pub: {len(built)} messages built in {time.monotonic() - t_b:.1f} s", flush=True)
+    if a.timesync > 0:                                       # synthetic: PX4's Timesync fields, offset 0, RTT 4 ms
+        for t in np.arange(built[0][0], meta["t_end"], 1.0 / a.timesync):
+            built.append((float(t), "ts", TimesyncStatus(source_protocol=2, estimated_offset=0, observed_offset=0,
+                                                         round_trip_time=4000), (float(t), None)))
+        built.sort(key=lambda e: e[0])
+    if a.loop > 1:                                           # back to back, one 10 ms period apart (re-stamped as one)
+        span = meta["t_end"] - built[0][0] + 0.01
+        built = [(t + k * span, kind, msg, (ts_ + k * span, None if tss_ is None else tss_ + k * span))
+                 for k in range(a.loop) for (t, kind, msg, (ts_, tss_)) in built]
+    print(f"bench_pub: {len(built)} messages built in {time.monotonic() - t_b:.1f} s (sysid {a.sysid}, timesync "
+          f"{a.timesync} Hz, loop {a.loop})", flush=True)
     t_w = time.monotonic()                                   # the PC's mocap publisher must be visible (same domain)
-    while node.count_publishers("/x500/mocap_pose") < 1:
+    while not a.no_mocap and node.count_publishers("/x500/mocap_pose") < 1:
         if time.monotonic() - t_w > 20.0:
             print("REFUSED: no /x500/mocap_pose publisher visible: start bench_mocap.sh on the PC (ROS_DOMAIN_ID 42)",
                   flush=True)
@@ -176,7 +202,8 @@ def main(argv=None) -> int:
         time.sleep(0.2)
     if a.ready_file:
         Path(a.ready_file).touch()
-    print(f"bench_pub: safety checks passed, mocap publisher visible; waiting for the node on {T['odom']}", flush=True)
+    print(f"bench_pub: safety checks passed, {'no mocap (--no-mocap)' if a.no_mocap else 'mocap publisher visible'};"
+          f" waiting for the node on {T['odom']}", flush=True)
     t_w = time.monotonic()
     while node.count_subscribers(T["odom"]) < 1:
         if time.monotonic() - t_w > a.wait_node:
@@ -216,7 +243,7 @@ def main(argv=None) -> int:
 
     late = {k: [] for k in pubs}
     sent = {k: [] for k in pubs}
-    print(f"bench_pub: playing {meta['run']} ({meta['t_end'] - tr0:.1f} s) from {time.strftime('%H:%M:%S')}", flush=True)
+    print(f"bench_pub: playing {meta['run']} ({built[-1][0] - tr0:.1f} s) from {time.strftime('%H:%M:%S')}", flush=True)
     for t, kind, msg, (ts_, tss_) in built:
         if stop["flag"]:
             break

@@ -82,6 +82,19 @@ long rss_kb() {
   return b * (sysconf(_SC_PAGE_SIZE) / 1024);
 }
 
+// a "Key:   N kB" line of /proc/meminfo or /proc/self/status (go-session0-logging 3.1, 3.2); -1 if absent
+long proc_kb(const char* file, const std::string& key) {
+  std::ifstream f(file);
+  std::string line;
+  while (std::getline(f, line)) {
+    if (line.compare(0, key.size() + 1, key + ":") != 0) continue;
+    return std::atol(line.c_str() + key.size() + 1);
+  }
+  return -1;
+}
+long meminfo_kb(const std::string& key) { return proc_kb("/proc/meminfo", key); }
+long status_kb(const std::string& key) { return proc_kb("/proc/self/status", key); }
+
 // cpuidle per CPU and state: name -> (disabled, usage)
 std::map<std::string, std::map<std::string, std::pair<bool, long>>> cpuidle() {
   std::map<std::string, std::map<std::string, std::pair<bool, long>>> out;
@@ -112,7 +125,8 @@ class Arena : public rclcpp::Node, public Env, public Out {
         link_(link),
         charge_(*cfg.charge_fixed),
         core_(cfg, *this, *this, link, charge_, [this](Job j) { post(std::move(j)); }) {
-    L_spans_.init("cbspans", 4, 1000 * 10 + 64, true);  // ~600 callbacks/s at most; 10 s of chunk
+    L_spans_.init("cbspans", 4, 1000 * 120 + 64, true);  // ~600 callbacks/s at most; 120 s of chunk (go-session0-logging)
+    con_q_.reserve(CON_CAP);
     idle0_ = cpuidle();
     idle0_t_ = mono_s();
     const auto q = rclcpp::QoS(rclcpp::KeepLast(1)).best_effort().transient_local();  // px4_iface.px4_qos
@@ -222,8 +236,8 @@ class Arena : public rclcpp::Node, public Env, public Out {
       name_this_thread("x500_solver");
       work();
     });
-    tick_timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(TS),
-                                       wrap0("timer 50 ms (tick)", [this] { core_.tick(); }));
+    tick_cb_ = wrap0("timer 50 ms (tick)", [this] { core_.tick(); });
+    tick_timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(TS), tick_cb_);
     stream_timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(1.0 / STREAM_HZ),
                                          wrap0("timer 20 ms (stream)", [this] { core_.stream(); }));
     try {
@@ -256,7 +270,45 @@ class Arena : public rclcpp::Node, public Env, public Out {
   double mono() override { return mono_s(); }
   double thread_cpu() override { return clk(CLOCK_THREAD_CPUTIME_ID); }
   double perf() override { return mono_s(); }
-  void info(const std::string& msg) override { RCLCPP_INFO(get_logger(), "%s", msg.c_str()); }
+  // (go-session0-fixes 2.4) while the writer runs, console lines are queued here and printed by the writer thread
+  // once per flush: an executor callback or the solver thread never blocks on the console (a file on the SD card).
+  void info(const std::string& msg) override { console(0, msg); }
+  void console(int level, const std::string& msg) {
+    {
+      std::lock_guard<std::mutex> g(con_m_);
+      if (con_on_) {
+        if (con_q_.size() >= CON_CAP) {  // bounded (go-session0-logging 3.1): dropped and counted, never blocks
+          con_dropped_++;
+          return;
+        }
+        con_q_.emplace_back(level, msg);
+        if (con_q_.size() > con_peak_) con_peak_ = con_q_.size();
+        return;
+      }
+    }
+    print_line(level, msg);
+  }
+  void print_line(int level, const std::string& msg) {
+    if (level >= 2)
+      RCLCPP_ERROR(get_logger(), "%s", msg.c_str());
+    else if (level == 1)
+      RCLCPP_WARN(get_logger(), "%s", msg.c_str());
+    else
+      RCLCPP_INFO(get_logger(), "%s", msg.c_str());
+  }
+  void drain_console() {
+    {
+      std::lock_guard<std::mutex> g(con_m_);
+      con_out_.swap(con_q_);  // both reserved to CON_CAP: the swap never allocates
+    }
+    for (const auto& l : con_out_) print_line(l.first, l.second);
+    con_out_.clear();
+  }
+  bool solver_dead() const { return solver_dead_.load(); }
+  std::string solver_error() {
+    std::lock_guard<std::mutex> g(con_m_);
+    return solver_err_;
+  }
   long rss_kb() override { return ::rss_kb(); }
 
   // Out
@@ -327,6 +379,11 @@ class Arena : public rclcpp::Node, public Env, public Out {
     std::vector<Log*> ls = core_.logs();
     ls.push_back(&L_spans_);
     writer_ = std::make_unique<LogWriter>(out + "/raw", ls, 1.0, [this](std::string& o) { core_.drain_events(o); });
+    writer_->set_console([this] { drain_console(); });
+    {
+      std::lock_guard<std::mutex> g(con_m_);
+      con_on_ = true;
+    }
     // go-step4-readiness 3.3: per flush (1 s) the cumulative message counts per input kind and per output
     std::string hdr = "t_mono";
     for (const auto& k : kinds_) hdr += "," + k;
@@ -341,7 +398,12 @@ class Arena : public rclcpp::Node, public Env, public Out {
   }
 
   void write(const std::string& out, const std::vector<std::string>& argv, double t_wall0, const std::string& error) {
-    if (writer_) writer_->stop();  // the last flush
+    if (writer_) writer_->stop();  // the last flush (and the console lines queued until then)
+    {
+      std::lock_guard<std::mutex> g(con_m_);
+      con_on_ = false;
+    }
+    drain_console();
     // extras: args, RSS at the end, cpuidle (as arena_node's diag_config), threads
     std::ostringstream e;
     e << ",\n \"args\": [";
@@ -398,7 +460,13 @@ class Arena : public rclcpp::Node, public Env, public Out {
       << "\"flushes\": " << (writer_ ? writer_->flushes() : 0) << ", \"max_flush_ms\": "
       << Json::num(writer_ ? writer_->max_flush_ms() : 0.0) << ", \"thread_cpu_s\": "
       << Json::num(writer_ ? writer_->cpu_s() : 0.0) << ", \"cbspans_rows\": " << L_spans_.total_rows()
-      << ", \"cbspans_dropped\": " << L_spans_.dropped_rows() << "},\n \"error\": "
+      << ", \"cbspans_dropped\": " << L_spans_.dropped_rows() << ", \"cbspans_chunk_rows\": "
+      << L_spans_.capacity_values() / 4 << ", \"cbspans_hwm_rows\": " << L_spans_.hwm_rows()
+      << ", \"console_queue_cap\": " << CON_CAP << ", \"console_queue_peak\": " << con_peak_
+      << ", \"console_lines_dropped\": " << con_dropped_ << ", " << (writer_ ? writer_->stats_json() : std::string("\"write_errors\": null"))
+      << "},\n \"memory\": {\"rss_kb_after_prefault\": " << rss_prefault_kb << ", \"rss_kb_end\": " << ::rss_kb()
+      << ", \"memavailable_kb_start\": " << memavail_start_kb << ", \"memavailable_kb_end\": " << meminfo_kb("MemAvailable")
+      << ", \"vmswap_kb_end\": " << status_kb("VmSwap") << "},\n \"error\": "
       << (error.empty() ? std::string("null") : Json::esc(error));
     std::ofstream(out + "/node_summary.json") << core_.summary_json(e.str());
   }
@@ -454,7 +522,12 @@ class Arena : public rclcpp::Node, public Env, public Out {
       try {
         rep = link_.receive(m_reply);
       } catch (const std::exception& e) {  // (Python: the worker thread dies with the exception)
-        RCLCPP_ERROR(get_logger(), "solver thread: %s", e.what());
+        {
+          std::lock_guard<std::mutex> g(con_m_);
+          solver_err_ = e.what();
+        }
+        solver_dead_.store(true);  // the executor thread hands it to the core (go-session0-fixes 2.2)
+        console(2, std::string("solver thread: ") + e.what());
         return;
       }
       core_.complete(job, rep, w0, s0, m_reply, rep.ok ? m_reply - link_.t0() : NAN);
@@ -484,11 +557,32 @@ class Arena : public rclcpp::Node, public Env, public Out {
   rclcpp::Publisher<TrajectorySetpoint>::SharedPtr pub_sp_;
   rclcpp::Publisher<VehicleCommand>::SharedPtr pub_cmd_;
   rclcpp::TimerBase::SharedPtr tick_timer_, stream_timer_;
+  std::function<void()> tick_cb_;  // the tick timer's wrapped callback (counted in counts.csv and cbspans)
+
+ public:
+  // TEST ONLY (env X500_TEST_TICK_EXTRA="BEFORE,AFTER"): BEFORE tick-timer firings before the first spin (the race of
+  // session 0's run B: a tick before the first stream call) and AFTER firings once the core is done, each through the
+  // timer's own wrapped callback, on the executor thread. go session0-tickcount 3.
+  void test_tick_fire(int n) {
+    for (int i = 0; i < n; i++) tick_cb_();
+  }
+
+ private:
   std::thread worker_;
   std::mutex jm_;
   std::condition_variable jcv_;
   std::deque<Job> jobs_;
   bool stop_ = false;
+  std::mutex con_m_;
+  bool con_on_ = false;
+  static constexpr size_t CON_CAP = 4096;  // console lines held between two flushes (a stalled writer: up to this)
+  std::vector<std::pair<int, std::string>> con_q_, con_out_;
+  size_t con_peak_ = 0, con_dropped_ = 0;
+ public:
+  long rss_prefault_kb = -1, memavail_start_kb = -1;
+ private:
+  std::atomic<bool> solver_dead_{false};
+  std::string solver_err_;
 };
 
 }  // namespace
@@ -522,15 +616,28 @@ int main(int argc, char** argv) {
   std::shared_ptr<Arena> node;
   double t_wall0 = mono_s();
   try {
+    const long memavail0 = meminfo_kb("MemAvailable");
     link = std::make_unique<TcpLink>(cfg.remote, cfg.remote_deadline);
-    node = std::make_shared<Arena>(cfg, *link);
-    node->start_writer(cfg.out, args);
+    node = std::make_shared<Arena>(cfg, *link);  // the bounded logs are reserved and pre-faulted here
+    node->start_writer(cfg.out, args);              // ... and the writer's spare buffers here, before any spin
+    node->memavail_start_kb = memavail0;
+    node->rss_prefault_kb = rss_kb();
     rclcpp::executors::SingleThreadedExecutor ex;
     ex.add_node(node);
     t_wall0 = mono_s();
     node->core().set_wall0(t_wall0);
-    while (rclcpp::ok() && !node->core().done() && mono_s() - t_wall0 < cfg.wall_limit)
+    int test_before = 0, test_after = 0;
+    if (const char* e = std::getenv("X500_TEST_TICK_EXTRA")) std::sscanf(e, "%d,%d", &test_before, &test_after);
+    node->test_tick_fire(test_before);
+    bool solver_reported = false;
+    while (rclcpp::ok() && !node->core().done() && mono_s() - t_wall0 < cfg.wall_limit) {
       ex.spin_once(std::chrono::milliseconds(10));
+      if (!solver_reported && node->solver_dead()) {  // on the executor thread, as every other core call
+        solver_reported = true;
+        node->core().solver_died(node->solver_error());
+      }
+    }
+    if (node->core().done()) node->test_tick_fire(test_after);
     if (!node->core().done())
       node->core().finish("incomplete", rclcpp::ok() ? "wall-time limit " + py_repr(cfg.wall_limit) + " s"
                                                      : std::string("stopped by a signal (SIGINT/SIGTERM)"));

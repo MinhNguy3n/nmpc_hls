@@ -129,14 +129,14 @@ def test_adapter_loads_chunks_of_a_killed_run(tmp_path):
 BENCH = HERE / "params/bench/bench_hilw8_c3n_R1_seed6.npz"
 
 
-def dry_run(tmp_path, *gap) -> tuple:
+def dry_run(tmp_path, *gap, harness=()) -> tuple:
     """go-step4-readiness 3.2: a bench tape replayed by the C++ core in --dry mode (the Python node has no dry mode)."""
     out = tmp_path / "t"
     r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/cpp_tape.py"), "bench", str(BENCH), str(out),
                         f"--node-args={FLY}", *gap], capture_output=True, text=True, timeout=600)
     assert r.returncode == 0, r.stderr[-2000:]
     r = subprocess.run([str(REPLAY), str(out / "tape.bin"), str(out / "dry"), "--extra-args", "--dry --dry-duration 30",
-                        "--reuse-replies"], capture_output=True, text=True, timeout=300)
+                        "--reuse-replies", *harness], capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stderr[-2000:] + r.stdout[-500:]
     d = out / "dry"
     return (np.load(d / "pubs.npy"), np.load(d / "raw/dry.npy"), np.load(d / "raw/stream.npy"),
@@ -160,7 +160,53 @@ def test_dry_mode_sends_no_command_and_streams_at_50_hz(tmp_path):
     assert any(e["event"].startswith("DRY MODE") for e in s["events"]) and dry[:, 2].sum() == 0   # real-state ticks
 
 
+def test_dry_mode_logs_the_vehicle_id_from_vehicle_status(tmp_path):
+    """go-step4-lab 2.3: dry mode sends no command, so the vehicle's ID is logged from vehicle_status (once per value)."""
+    pubs, dry, st, s = dry_run(tmp_path, "--sysid", "2")
+    ids = [e["event"] for e in s["events"] if e["event"].startswith("vehicle_status: system")]
+    assert ids == ["vehicle_status: system 2 component 1 (dry mode: the command target if commands existed; none is "
+                   "sent)"]
+    assert int(np.sum(pubs[:, 0] == 3)) == 0 and s["result"]["outcome"] == "complete"
+
+
 def test_dry_mode_without_a_position_uses_the_fixed_hover_state(tmp_path):
     pubs, dry, st, s = dry_run(tmp_path, "--gap", "odom:-60:200", "--gap", "lpos:-60:200")   # no odometry at all
     assert int(np.sum(pubs[:, 0] == 3)) == 0 and len(dry) >= 590 and np.all(dry[:, 2] == 1)   # every tick labelled
     assert s["result"]["outcome"] == "complete"
+
+
+def test_dry_mode_fails_the_run_when_the_solver_thread_dies(tmp_path):
+    """go-session0-fixes 2.2: a dead solve chain is the node's own failure, so a dry run ends as failed."""
+    pubs, dry, st, s = dry_run(tmp_path, harness=("--solver-dead-at", "100"))
+    assert s["result"]["outcome"] == "failed" and s["result"]["reason"].startswith("solver thread: server: error")
+    assert any(e["event"].startswith("solver thread: ") for e in s["events"])
+    assert int(np.sum(pubs[:, 0] == 3)) == 0 and s["nmpc"]["solves"] == 99      # ticks 0..99 posted, 0..98 solved
+    assert st[-1, 0] - st[0, 0] < 30.0                                           # ended before --dry-duration 30
+
+
+@pytest.mark.parametrize("k_dead", [200, 400, 600])
+def test_in_flight_the_supervisor_fails_over_when_the_solver_thread_dies(tmp_path, k_dead):
+    """go-session0-fixes 2.2 (a test only): with the flight limits (--hil-max-consecutive 3; the offline tapes disable
+    the stop), a solver thread that dies mid-flight trips the supervisor's deadline rule 3 ticks later; the node holds,
+    then commands NAV_LAND, and the run ends failed."""
+    out = tmp_path / "t"
+    r = subprocess.run([sys.executable, "-s", str(HERE / "sitl/cpp_tape.py"), "bench", str(BENCH), str(out),
+                        f"--node-args={FLY}"], capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stderr[-2000:]
+    r = subprocess.run([str(REPLAY), str(out / "tape.bin"), str(out / "f"), "--solver-dead-at", str(k_dead),
+                        "--extra-args", "--hil-max-consecutive 3 --hil-max-miss-frac 0.01"],
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, r.stderr[-2000:]
+    s = json.loads((out / "f/node_summary.json").read_text())
+    ev = [e["event"] for e in s["events"]]
+    i_dead = next(i for i, e in enumerate(ev) if e.startswith("solver thread: "))
+    i_sup = next(i for i, e in enumerate(ev) if e.startswith("supervisor: deadline: HIL: 3 consecutive"))
+    assert i_dead < i_sup < ev.index("phase land")
+    assert f"(k {k_dead + 2})" in ev[i_sup]                                     # 3 ticks: k, k+1, k+2
+    assert s["result"]["outcome"] == "failed" and s["supervisor"]["failed"]
+    pubs = np.load(out / "f/pubs.npy")
+    land = pubs[(pubs[:, 0] == 3) & (pubs[:, 3] == 21)]                         # VEHICLE_CMD_NAV_LAND
+    tk = np.load(out / "f/raw/tickx.npy")
+    t_dead = tk[tk[:, 0] == k_dead, 1][0]
+    assert len(land) == 1 and 0.0 < land[0, 1] - t_dead < 2.5                   # the hold, then the land command
+

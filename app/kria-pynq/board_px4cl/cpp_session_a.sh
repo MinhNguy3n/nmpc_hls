@@ -5,15 +5,19 @@
 # make -j2 into ~/x500_hil/cpp_build; time and peak memory recorded); identity on the board with the board's own Python
 # as the reference: the vectors (cpp_vectors.py -> x500_core_tests), the link test, then cpp_identity_all.py --perturbed
 # (the slice incl. the committed reference, hilw8 R1/R2 default and flying, the six bench inputs as whole flights, the
-# six perturbed tapes). Talks to nothing outside the board; starts no server, no node, no runner; touches no PX4.
+# seven perturbed tapes incl. pert_sysid2: 19 cases). Talks to nothing outside the board; starts no server, no node, no
+# runner; touches no PX4.
+# (go-step4-lab 2.1) After a good build it writes the source stamp x500_node.src_sha256 next to the binary: the hash of
+# the staged C++ sources it was built from (step4_lib.sh). step4_board.sh refuses a binary whose stamp differs.
 # Output: ~/x500_hil/cpp_session_a_<time>/ and its .tar.gz (copy the .tar.gz to the PC).
 [ -f /opt/ros/humble/setup.bash ] && source /opt/ros/humble/setup.bash
 [ -f ~/px4_ws/install/setup.bash ] && source ~/px4_ws/install/setup.bash
 set -uo pipefail
-H=$HOME/x500_hil
-A=$H/hilk/app/x500
-K=$H/hilk/app/kria-pynq/board_px4cl
-B=$H/cpp_build
+H=${STEP4_HOME:-$HOME/x500_hil}
+A=${APP:-$H/hilk/app/x500}
+K=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+B=${CPP_BUILD:-$H/cpp_build}
+source "$K/step4_lib.sh"
 T=cpp_session_a_$(date +%Y%m%d_%H%M%S)
 O=$H/$T
 mkdir -p "$O"
@@ -39,6 +43,8 @@ if grep -q '^MISSING' "$O/check.txt"; then
 fi
 
 step "2. build (cmake, make -j2)"
+SRC_HASH=$(step4_src_hash "$A")                     # the sources this build reads (the stamp is written after it)
+rm -f "$B/x500_node.src_sha256"
 TIMEV=(); [ -x /usr/bin/time ] && TIMEV=(/usr/bin/time -v)
 cmake -S "$A/cpp" -B "$B" -DCMAKE_BUILD_TYPE=Release -DX500_POINTS_DIR="$A/params/px4cl_points" \
   -DPython3_EXECUTABLE="$PYB" > "$O/cmake.log" 2>&1 \
@@ -47,6 +53,9 @@ grep -q "ROS 2 (ament_cmake, rclcpp, px4_msgs) not found" "$O/cmake.log" && { ec
 "${TIMEV[@]}" make -C "$B" -j2 > "$O/build.log" 2>&1 || { grep -E "error" "$O/build.log" | head -20; echo "STOPPED: the build failed"; finish 3; }
 grep -E "Elapsed \(wall|Maximum resident" "$O/build.log" | tee "$O/build_time_memory.txt"
 echo "warnings: $(grep -c 'warning:' "$O/build.log")" | tee -a "$O/build_time_memory.txt"
+[ "$(step4_src_hash "$A")" = "$SRC_HASH" ] || { echo "STOPPED: the staged sources changed during the build"; finish 3; }
+echo "$SRC_HASH" > "$B/x500_node.src_sha256"
+echo "source stamp: ${SRC_HASH:0:12} -> $B/x500_node.src_sha256" | tee -a "$O/build_time_memory.txt"
 
 step "3. vectors (the node's Python: $PY) -> x500_core_tests"
 "$PY" -c 'import sys, numpy; print("identity reference:", sys.executable, "numpy", numpy.__version__, numpy.__file__)' \
@@ -59,7 +68,7 @@ tail -14 "$O/core_tests.txt"
 step "4. the link test"
 "$B/x500_link_test" | tee "$O/link_test.txt"; [ "${PIPESTATUS[0]}" = 0 ] || { echo "STOPPED: link test failed"; finish 4; }
 
-step "5. identity: 12 cases + 6 perturbed tapes (about 10-20 min on the A53)"
+step "5. identity: 12 cases + 7 perturbed tapes, pert_sysid2 included (about 10-20 min on the A53)"
 "$PY" -s "$A/sitl/cpp_identity_all.py" "$O/identity" --replay "$B/x500_replay" --perturbed 2>&1 | cut -c1-200 | tee "$O/identity.txt"
 grep -q "ALL IDENTICAL" "$O/identity.txt" || { echo "STOPPED: identity differs on the board (identity/*/identity.json)"; finish 5; }
 find "$O/identity" -name '*.npy' -o -name '*.f64' -o -name 'tape.bin' | xargs rm -f      # keep the comparisons, not the bulk

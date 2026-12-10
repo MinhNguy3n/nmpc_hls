@@ -142,10 +142,14 @@ NodeCore::NodeCore(const Config& cfg, Env& env, Out& out, Link& link, ChargeSour
                    std::function<void(Job)> post)
     : c_(cfg), env_(env), out_(out), link_(link), charge_(charge), post_(std::move(post)), consts_(cfg.point),
       u_scale_(cfg.point.u_scale()), r2_(ref::is_r2(cfg.ref)), n2b_(cfg.state_est == "n2b") {
-  // bounded (the node, a writer thread takes the chunks): rows for 10 s at the highest expected rate, never
-  // reallocated; unbounded (the harness): every row in memory, a first reserve for 200 s of a run
+  // bounded (the node, a writer thread takes the chunks): rows for CHUNK_S = 120 s at the highest expected rate
+  // (go-session0-logging 3.1: a writer stalled up to 120 s drops nothing; it was 10 s), never reallocated, pre-faulted;
+  // unbounded (the harness): every row in memory, a first reserve for 200 s of a run
   const bool b = cfg.chunked_logs;
-  auto rows = [b](double hz) { return b ? static_cast<size_t>(hz * 10.0) + 16 : static_cast<size_t>(hz * 200.0) + 64; };
+  auto rows = [b](double hz) {
+    return b ? static_cast<size_t>(hz * CHUNK_S) + 16 : static_cast<size_t>(hz * 200.0) + 64;
+  };
+  if (b) events_.reserve(EVENTS_CAP);
   L_odom_raw.init("odom_raw", 19, rows(250), b);
   L_stream.init("stream", 11, rows(100), b);
   L_ticks.init("ticks", 44, rows(40), b);
@@ -189,6 +193,17 @@ NodeCore::NodeCore(const Config& cfg, Env& env, Out& out, Link& link, ChargeSour
 std::vector<Log*> NodeCore::logs() {
   return {&L_odom_raw, &L_stream, &L_ticks, &L_status, &L_fs,     &L_solves, &L_tickx, &L_lpos,
           &L_timesync, &L_mocap,  &L_stages, &L_hil,   &L_gt, &L_uplink, &L_rx,     &L_dry};
+}
+
+// A tick-timer firing without a tick: counted by where it fell (header: tick_skip_*_). Changes no state.
+void NodeCore::count_tick_skip() {
+  const int i = phase_index();
+  if (i == 3 || i == 7)  // "active" (flight: supervisor failed or no valid state) or "dry" (dry: never, active_t0_ is
+    tick_skip_in_phase_ += 1;  // set with the phase)
+  else if (i >= 0 && i < 3)
+    tick_skip_before_ += 1;
+  else
+    tick_skip_after_ += 1;
 }
 
 int NodeCore::phase_index() const {
@@ -255,6 +270,14 @@ void NodeCore::on_status(const StatusIn& m) {
   if (!status_ || m.nav_state != status_->nav_state || m.arming_state != status_->arming_state)
     L_status.add({env_.now(), static_cast<double>(m.nav_state), static_cast<double>(m.arming_state),
                   m.failsafe ? 1.0 : 0.0});
+  // go-step4-lab 2.3: dry mode builds no command, so the target event of cmd() never fires; the vehicle's ID is logged
+  // here instead (on the first status and on every change), for the smoke run's check (expected 2 on the 6C)
+  if (c_.dry && (m.system_id != dry_status_sys_ || m.component_id != dry_status_comp_)) {
+    dry_status_sys_ = m.system_id;
+    dry_status_comp_ = m.component_id;
+    event("vehicle_status: system " + std::to_string(dry_status_sys_) + " component " +
+          std::to_string(dry_status_comp_) + " (dry mode: the command target if commands existed; none is sent)");
+  }
   status_ = m;
 }
 
@@ -292,9 +315,18 @@ void NodeCore::on_gt(const GtIn& m) {
 void NodeCore::event(const std::string& name) {
   {
     std::lock_guard<std::mutex> g(ev_m_);
+    if (c_.chunked_logs && events_.size() >= EVENTS_CAP) {  // bounded in the node: dropped and counted, never grown
+      events_dropped_++;
+      return;
+    }
     events_.push_back({name, env_.now(), env_.mono(), phase_});
   }
   env_.info(name);
+}
+
+void NodeCore::solver_died(const std::string& why) {
+  event("solver thread: " + why);
+  if (c_.dry && !done()) finish("failed", "solver thread: " + why);
 }
 
 void NodeCore::stream_push(const double* r) {
@@ -491,7 +523,10 @@ void NodeCore::tick() {
     return;
   }
   const double m_tick0 = env_.mono();
-  if (phase_ != "active" || sup_.failed || !state_ || !state_->valid) return;
+  if (phase_ != "active" || sup_.failed || !state_ || !state_->valid) {
+    count_tick_skip();
+    return;
+  }
   const double c0 = env_.thread_cpu(), w0_ = env_.perf();
   const double now = env_.now();
   k_ += 1;
@@ -884,7 +919,10 @@ void NodeCore::stream() {
 // the tick is labelled in the dry log. The reference repeats (its time modulo its duration). No supervisor action.
 void NodeCore::tick_dry() {
   const double m_tick0 = env_.mono();
-  if (phase_ != "dry" || !active_t0_) return;
+  if (phase_ != "dry" || !active_t0_) {
+    count_tick_skip();
+    return;
+  }
   const double c0 = env_.thread_cpu(), w0_ = env_.perf();
   const double now = env_.now();
   k_ += 1;
@@ -1099,7 +1137,8 @@ std::string NodeCore::summary_json(const std::string& extra) const {
   o << "}, \"min_fence_margin\": " << J(sup_.min_fence_margin) << ", \"min_safety_margin\": "
     << J(sup_.min_safety_margin) << ", \"max_tilt_deg\": " << J(sup_.max_tilt_deg) << "},\n";
   o << " \"nmpc\": {\"ticks\": " << k_ << ", \"missed_deadlines\": " << missed_ << ", \"overruns_skipped\": "
-    << overruns_ << ", \"solves\": " << L_ticks.total_rows() << "},\n";
+    << overruns_ << ", \"solves\": " << L_ticks.total_rows() << ", \"ticks_outside_phase\": {\"before\": "
+    << tick_skip_before_ << ", \"after\": " << tick_skip_after_ << ", \"in_phase\": " << tick_skip_in_phase_ << "}},\n";
   o << " \"hil_counts\": {\"backend\": " << S(hil_backend) << ", \"model\": " << S(hil_model)
     << ", \"config\": " << hil_config << ", \"ticks\": " << k_ << ", \"missed_ticks\": " << hil_missed_.size()
     << ", \"timeouts\": " << hil_timeouts_ << ", \"late_after_t_apply\": " << hil_late_
@@ -1139,9 +1178,11 @@ std::string NodeCore::summary_json(const std::string& extra) const {
     for (size_t j = 0; j < ls.size(); j++)
       o << (j ? ", " : "") << Json::esc(ls[j]->name) << ": {\"rows\": " << ls[j]->total_rows()
         << ", \"dropped_rows\": " << ls[j]->dropped_rows() << ", \"bounded_chunk_rows\": "
-        << (ls[j]->bounded() ? ls[j]->capacity_values() / ls[j]->cols : 0) << "}";
+        << (ls[j]->bounded() ? ls[j]->capacity_values() / ls[j]->cols : 0) << ", \"hwm_rows\": " << ls[j]->hwm_rows()
+        << "}";
   }
-  o << "},\n \"ignored_flags\": [";
+  o << "},\n \"events_dropped\": " << events_dropped_ << ", \"events_cap\": " << (c_.chunked_logs ? EVENTS_CAP : 0);
+  o << ",\n \"ignored_flags\": [";
   for (size_t j = 0; j < c_.ignored.size(); j++) o << (j ? ", " : "") << S(c_.ignored[j]);
   o << "]" << extra << "\n}\n";
   return o.str();

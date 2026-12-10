@@ -124,11 +124,14 @@ def compare(out: Path, ref: Path | None = None) -> dict:
     cnt_p = {"result": ap["result"], "nmpc": ap["nmpc"], "state_est_ticks": ap["state_est_ticks"],
              "staleness": {k: ap["staleness"][k] for k in ("odom", "acc", "consecutive_max")},
              "hil": {k: hil.get(k) for k in ("missed_ticks", "timeouts", "late_after_t_apply", "max_consecutive_missed")}}
-    cnt_c = {"result": sc["result"], "nmpc": sc["nmpc"], "state_est_ticks": sc["state_est_ticks"],
+    # nmpc: the Python node's keys; the C++ node's own accounting of ignored tick firings (ticks_outside_phase, go
+    # session0-tickcount 3) has no Python counterpart and is reported beside the verdict, not compared.
+    cnt_c = {"result": sc["result"], "nmpc": {k: sc["nmpc"].get(k) for k in ap["nmpc"]},
+             "state_est_ticks": sc["state_est_ticks"],
              "staleness": sc["staleness_counts"],
              "hil": {k: sc["hil_counts"][k] for k in ("missed_ticks", "timeouts", "late_after_t_apply",
                                                       "max_consecutive_missed")}}
-    res["counters"] = {"pass": cnt_p == cnt_c}
+    res["counters"] = {"pass": cnt_p == cnt_c, "ticks_outside_phase": sc["nmpc"].get("ticks_outside_phase")}
     if cnt_p != cnt_c:
         res["counters"]["py"], res["counters"]["cpp"] = cnt_p, cnt_c
     if ref is not None:

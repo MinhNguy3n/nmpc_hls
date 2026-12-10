@@ -461,6 +461,153 @@ These are demo runs, not part of the evaluation.
 
 **`batch.sh`** refuses a stage name whose folder already holds an `arena.json` (exit 5), unless `RESUME=1`. This is the `hilkC` collision above.
 
+### 4.8 go-step4-lab, prep (2026-12-10; desk and PC)
+**The board's node must be rebuilt.** The board's binary was built from 4a76e9d, so it has neither `--dry` nor the target fix. It fails safe (`--dry` throws in `parse_args`).
+- **The source stamp:** `cpp_session_a.sh` writes `x500_node.src_sha256` next to the binary after a good build: the hash of the staged C++ sources (`step4_lib.sh`, `step4_src_hash`). `step4_board.sh` and `step4_rehearsal.sh` refuse a binary without it, or with another one.
+- **The dry-mode start check:** each step-4 node must print "DRY MODE (step 4): no vehicle_command publisher is created" within 5 s, or it is stopped. This is defence in depth.
+- **The vehicle's ID in dry mode:** `cmd()` never runs in dry mode, so the node logs "vehicle_status: system S component C" from `vehicle_status` (first value and every change). The smoke run checks it. Identity is unchanged (dry mode only).
+
+**The server's address** is read from the socket the W8 server listens on (`/proc/net/tcp`, no sudo). It follows `serve_px4cl.sh`'s `BIND`, and the refusal names the port and the source. The server's code is unchanged.
+
+**Tools:**
+- `sitl/step4_check.py`: the verdicts for `smoke`, `run` and `rehearsal`, with the at-once STOP conditions.
+- `step4_board.sh smoke | runs N S`, which stops at once on a failed check.
+- `step4_rehearsal.sh` (session 0).
+- `bench_pub.py` gains `--sysid`, `--no-mocap`, `--timesync HZ` and `--loop N`.
+
+**The agent's interface:** the agent (v2.4.3) logs "participant created" but not its DDS interfaces, so the smoke run reads the agent's UDP sockets (`ss -uanp`). PC test, Humble's Fast DDS 2.6.10: with `fastdds_localhost.xml` (alone or with `ROS_LOCALHOST_ONLY=1`), the participants bind 127.0.0.1 and the multicast group only. Without it, they bind every interface.
+
+**PC tests of the board path** (a fake `ssh` stages into a scratch "board home" with the real `stage_hilk.sh`; the C-model server stands in for the W8 server; Humble):
+- **`step4_rehearsal.sh`: REHEARSAL PASSED.**
+  - 78 files staged and verified;
+  - build, vectors and link test;
+  - 19 identity cases;
+  - the stamp;
+  - a 120 s localhost-only dry run: system 2 logged, timesync received, 50.00 Hz, 0 fixed-hover ticks in the window, ready p99 11.05 ms.
+- **`step4_board.sh smoke`:** every check passed except "PX4 never armed, never Offboard", which failed because `bench_pub.py` replays a recorded flight that armed. The script stopped at once (exit 7), as it must.
+
+### 4.9 go-session0-fixes (2026-12-10; desk and PC)
+**What session 0 found** (2026-12-10, STOP B): an SD-card write stall about 2 s into the dry run blocked the node's callbacks for up to 290 ms, and the server missed a deadline. The node then sent requests while replies were owed, so requests queued at the server. The server lost them, a known Python 3.10 behaviour: `TextIOWrapper.write()` discards the decoded read-ahead of `makefile("rw")`. It answered `error expected 391 values, got 378`, the solver thread died, and the node still exited 0.
+
+**The fixes:**
+- **`px4cl_server.py`:** a binary reader and a separate binary writer; the protocol is unchanged.
+  - With 3, 5 and 12 queued requests, each is read whole and answered in order (Python 3.10.12).
+  - The old server fails the same test.
+  - A control test shows the 3.10 behaviour itself.
+- **Dry mode:**
+  - `NodeCore::solver_died()`: in dry mode a dead solver thread ends the run as failed, and the node exits 2.
+  - The shell's solver thread sets a flag, which the executor thread hands to the core.
+  - Harness: `--solver-dead-at K`. A ROS-level test (Humble) runs `x500_node` against a server that answers `error` at its 20th request: exit 2, 19 solves.
+- **Flight (a test only):** with the flight limit (`--hil-max-consecutive 3`), a solver thread that dies at tick K trips the supervisor's deadline rule at tick K+2 (0.16 s). The node holds, then commands `NAV_LAND` 2.16 s after tick K, and the run ends failed (K = 200, 400, 600). The offline tapes disable that stop (`--hil-max-consecutive 100000`) to measure slow nodes to the end. The launchers on the board keep 3.
+- **The console off the real-time paths:** `info()` queues the line, and the writer thread prints the queue at each 1 s flush. No executor callback and no solver-thread path writes to the console, or to rcl's log file, while the writer runs. This covers every launcher (`step4_*.sh`, `bench_board.sh`, `hilk_runner.py`, `arena_session.sh`, `cpp_bench_dry.sh`) and any future flight launcher. The Python node still prints in its callbacks; it is not the flight node.
+- **`step4_check.py`, every mode:** FAIL on a solver-thread error, and on missed ticks above 1 %. The gates are computed over all ticks (unsolved = late); they are checks in the rehearsal and INFO in the lab runs. It also reports the largest callback wall time (≤ 20 ms in the rehearsal) and the I/O maxima.
+- **SD stalls:**
+  - `sync` (with a 10 s wait after session A);
+  - the node's console, bench_pub's log and a 1 Hz I/O sampler (PSI io avg10 when the kernel has PSI; `nr_dirty`, `nr_writeback`) in `/dev/shm`, copied into the run folder after the run;
+  - the server's per-solve CSV in `/dev/shm/x500_serve_<time>.csv` (mode 0644, copied to `~/x500_hil/logs` when the server stops).
+- **Session 0, again:** run A, then run B under a 1 GiB `dd ... conv=fsync` on the card. Run B is valid only if its dirty and writeback pages peak at ≥ 10 × run A's and ≥ 25 600 pages.
+
+**PC tests** (the real staging into a scratch board home; Humble; the C-model server):
+- **The fixed server, no injection:** REHEARSAL PASSED.
+  - Runs A and B: 0 missed ticks; largest callback 0.9 and 1.0 ms.
+  - Run B's dirty and writeback peak was 30 931 pages, against 242 in run A. The PC's NVMe wrote the 1 GiB in 1 s, so the stress is far shorter than on the SD card.
+- **`--inject-delay 40:0.5`, 30 s:**
+  - **The old server:** "got 25" at the first stall; the run failed at once (exit 2) and the checker FAILs it.
+  - **The fixed server:** no error, the run completes, and solving resumes after every stall. The checker still FAILs it, by construction: a 0.5 s stall every 40 solves leaves 24 % of the ticks unsolved and 11 in a row.
+- **Recovery after each injected 0.5 s stall:**
+  - 11 missed ticks: the 10 of the delay plus 1;
+  - the first fresh reply 1 tick after the delay ends;
+  - 5 stale replies drained per stall with timeouts (65 in total).
+
+**The record check:** 270 runs with a remote solver, on the PC and in the board archives. No error reply anywhere before 2026-12-10's session 0. Timeouts, which are the only way requests queue, occurred only in:
+- two PC plumbing and dry runs, with no error;
+- the offline stub tapes.
+
+No evaluated result (HIL W8, the HIL-K blocks, the board benches) had a timeout or an error.
+
+### 4.10 go-session0-logging (2026-12-10, revision 2; desk and PC)
+**Why:** session 0's run B (STOP C2) lost 12.9 s of log rows. The writer stalled for 32.6 s behind an SD-card write stress, and the chunks held only 10 s at the sizing rates.
+
+**The writer:**
+- **Chunk capacity:** 120 s at the sizing rates, `rows(hz) = hz·120 + 16`, for every bounded log and `cbspans`. That's 75.9 MiB of active and spare buffers, of which `solves` is 40.1 MiB; plus 20 000 reserved events and 2 × 4096 console lines.
+- **Pre-faulted:** both buffers, at start (`Log::prefault`: a valid write over the capacity, then `clear`).
+- **Checked:** every `fopen`, `fwrite` (the count), `fflush` and `fdatasync`; failed calls, short writes and the last errno per file.
+- **Reported:** the time of each flush step (maxima) and each log's high-water mark, in `node_summary.json`.
+- **Bounded, dropped and counted:** the events (`events_dropped`) and the console queue (4096 lines; `console_lines_dropped`, `console_queue_peak`).
+- **Memory:** VmRSS after the pre-fault and at the end, MemAvailable at start and end, and VmSwap.
+- **`threads.csv`:** gains `minflt` and `majflt`.
+- **Test hooks** (environment variables): `X500_TEST_WRITER_STALL=START,DUR` and `X500_TEST_WRITER_FAULT=short|error:N`.
+
+**At actual rates the capacity is longer:** the sizing rates are each log's highest expected rate. In a dry run the stream runs at 50 of 100 Hz and the ticks at 20 of 40 Hz, so the shortest chunk lasts about 240 s.
+
+**Tests** (`test_cpp_node_writer.py`, the Humble node):
+
+| Stall | Dropped rows | Fullest chunk |
+|---|---|---|
+| 60 s | 0 | 25 % |
+| 130 s | 0 | 54 % |
+| 250 s | counted: stream 535, ticks 205 (about 10 s) | full |
+
+An injected short write and an injected write error are counted with their errno, and `step4_check.py` FAILs the run.
+
+**No SD writes by a live process:** these consoles go to `/dev/shm` and are copied after:
+- the rehearsal script's console;
+- ROS 2's log files (`ROS_LOG_DIR`);
+- the server's console and CSV (`serve_px4cl.sh`);
+- the agent's console (procedure step 11).
+
+The scripts also record:
+- `/dev/shm` free space (refused below 64 MiB);
+- the node's open files at mid-run, by mount;
+- swap before and after each run.
+
+**The `dd`** records its exit status, bytes, monotonic start and end, device and free space. Run B is INVALID unless it succeeded, wrote 1 GiB and overlapped the run's ticks.
+
+**`step4_check.py`, the same rules in every mode** (the gates are no longer INFO in smoke and run):
+- **Missed ticks** come from the node's counters, cross-checked against the final `counts.csv` row (the tick-timer count) and against the server's CSV (its last connection, where its per-connection sequence restarts at 1).
+- **The timers** are taken from `cbspans`: stream gap ≤ 60 ms, tick gap ≤ 100 ms. The stream rate comes from the stream timer's starts.
+- **The gates** run over the logged ticks, plus the ticks the counters report unsolved, which count as late.
+- **Completeness**, each a FAIL: rows dropped, writer errors, dropped events or console lines, raw files not whole, the stages log not sane.
+- **A broken input** gives FAIL, never PASS.
+- **The 14:04 archive under it:**
+  - run A FAILs only on the three records the old node didn't write (writer errors, dropped events, dropped console lines: a missing record is a FAIL);
+  - run B adds "log rows dropped".
+
+**The PC rehearsal through the real staging:** REHEARSAL PASSED.
+- every check passes;
+- the smallest chunk margin is about 239 s;
+- the main thread took 34 minor page faults and 0 major;
+- no open file on the disk other than `raw/`;
+- the `dd` record is valid.
+
+### 4.11 go-session0-tickcount (2026-12-10; desk and PC)
+**The cause (session 0, the third run, run B):** both timers were due at the first spin, and the executor ran the tick first, 34 µs before the first stream call started the dry phase. `tick_dry()` returned without a tick, while the shell's wrapper had already counted the firing in `counts.csv` (2401 against 2400 ticks).
+
+**The node:**
+- counts each tick-timer firing that `tick()` or `tick_dry()` returns from without a tick, by where it fell;
+- reports the counts in `node_summary.json` as `nmpc.ticks_outside_phase: {"before", "after", "in_phase"}`:
+  - **before:** dry mode, before the first stream call; flight mode, in preflight, takeoff or hover_start;
+  - **after:** dry mode, after "done"; flight mode, in hold_end, land or done;
+  - **in_phase:** flight mode only, the active phase with the supervisor failed or no valid state;
+- changes no state, no callback order and no tape.
+
+**The flight mode has the same early returns, more of them:**
+- **Before:** about 280 per bench flight.
+- **After:** 170–727.
+- **In phase:** 40 in four perturbed tapes.
+
+In all 19 identity cases, ticks + before + after + in_phase equals the Python reference node's tick-timer firings (its `cbspans`).
+
+**The identity check** compares `nmpc` on the Python node's keys and reports `ticks_outside_phase` beside the verdict: 19/19, native and Jazzy.
+
+**`step4_check.py`, every mode:**
+- the `counts.csv` tick-timer count must equal ticks + before + after (+ in_phase, which must be 0 in a dry run), with before ≤ 1 and after ≤ 1;
+- a missing or malformed field is a FAIL.
+
+**The test hook** `X500_TEST_TICK_EXTRA="BEFORE,AFTER"` fires the tick timer's own wrapped callback BEFORE times before the first spin and AFTER times once the core is done. With 1,0 and 1,1 the checker passes; with 2,0 and 0,2 it fails.
+
+**The 16:16 archive under it (report only):** runs A and B FAIL on the missing field alone.
+
 ## 5. Board build (expected; the next go)
 **Run `cpp_board_check.sh` first** (read-only; staged by `stage_hilk.sh`). It reports the Humble rclcpp, ament_cmake, `px4_msgs` C++ type support in `~/px4_ws`, geometry_msgs, nav_msgs, the compiler, cmake, glibc, Python and numpy, the disk and the memory.
 

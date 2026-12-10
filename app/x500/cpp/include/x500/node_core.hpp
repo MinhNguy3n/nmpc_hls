@@ -150,6 +150,10 @@ class NodeCore {
   void tick();
   void stream();
   void event(const std::string& name);
+  // (go-session0-fixes 2.2) the solver thread ended with an error: logged as an event; in dry mode the run ends as
+  // failed (the node's own failure; the supervisor is not enforced there). In flight the supervisor acts as before.
+  // Called on the executor thread by the shell (the harness: --solver-dead-at).
+  void solver_died(const std::string& why);
   void set_phase(const std::string& ph);
   void finish(const std::string& outcome, const std::string& reason = "");
   void set_wall0(double w) { t_wall0_ = w; }
@@ -206,6 +210,9 @@ class NodeCore {
     std::string phase;
   };
   std::vector<Event> events_;
+  size_t events_dropped_ = 0;
+  static constexpr double CHUNK_S = 120.0;      // the bounded chunks' capacity in seconds (go-session0-logging 3.1)
+  static constexpr size_t EVENTS_CAP = 20000;   // the node's events, reserved at start (a 300 s run: < 7000 worst case)
   mutable std::mutex ev_m_;  // events_: appended by the executor, drained by the writer
   size_t ev_flushed_ = 0;
   struct StreamRow {
@@ -237,6 +244,12 @@ class NodeCore {
   std::deque<AB> acc_buf_;  // <= 100
   long n2b_used_ = 0, n2b_fallback_ = 0;
   long k_ = 0, missed_ = 0, overruns_ = 0;
+  // Tick-timer firings tick() returns from without a tick (go session0-tickcount 3): the phase before the run (dry:
+  // before the first stream call starts the dry phase; flight: preflight, takeoff, hover_start), after it (dry: done;
+  // flight: hold_end, land, done), and, flight only, in the active phase with the supervisor failed or no valid state.
+  // counts.csv's tick-timer count = k_ + the three. Reported in node_summary.json, nmpc.ticks_outside_phase.
+  long tick_skip_before_ = 0, tick_skip_after_ = 0, tick_skip_in_phase_ = 0;
+  void count_tick_skip();
   long hil_timeouts_ = 0, hil_late_ = 0, hil_max_consec_ = 0;
   std::set<long> hil_missed_, hil_counted_, hil_to_;
   std::vector<std::pair<double, std::string>> contacts_;
@@ -246,6 +259,7 @@ class NodeCore {
   bool dry_sup_reported_ = false;
   uint64_t dry_seq_ = 0;
   long cmd_target_sys_ = -1, cmd_target_comp_ = -1;  // the last target of a vehicle_command (logged on change)
+  long dry_status_sys_ = -1, dry_status_comp_ = -1;  // dry: the vehicle ID from vehicle_status, logged on change
   // the stall report: per kind (0 callback, 1 stream), per phase: (gap_ms, wall, t_sim, phase)
   std::optional<double> gap_last_[2];
   std::map<std::string, std::array<double, 3>> gap_[2];

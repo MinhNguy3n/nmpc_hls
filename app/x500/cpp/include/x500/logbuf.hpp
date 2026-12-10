@@ -39,6 +39,13 @@ class Log {
     cap_ = rows * static_cast<size_t>(c);
     data_.clear();
     data_.reserve(cap_);
+    if (bounded) prefault(data_, cap_);
+  }
+  // (go-session0-logging 3.1) touch every page of a reserved buffer once with valid writes, so that no callback takes
+  // a first-touch page fault during the run (reserve() alone maps nothing)
+  static void prefault(std::vector<double>& v, size_t n) {
+    v.assign(n, 0.0);
+    v.clear();  // the capacity (and the touched pages) stay
   }
   void add(std::initializer_list<double> v) { add(v.begin(), static_cast<int>(v.size())); }
   void add(const double* v, int n) {
@@ -53,7 +60,13 @@ class Log {
   // the writer: the unwritten rows into out (empty, its capacity reserved), out's empty buffer becomes the chunk
   void take(std::vector<double>& out) {
     std::lock_guard<std::mutex> g(m_);
+    const size_t held = cols ? data_.size() / static_cast<size_t>(cols) : 0;
+    if (held > hwm_rows_) hwm_rows_ = held;  // the most rows a chunk held when the writer took it
     std::swap(data_, out);
+  }
+  size_t hwm_rows() const {
+    std::lock_guard<std::mutex> g(m_);
+    return hwm_rows_;
   }
   size_t capacity_values() const { return cap_; }
   bool bounded() const { return bounded_; }
@@ -73,7 +86,7 @@ class Log {
  private:
   mutable std::mutex m_;
   std::vector<double> data_;
-  size_t cap_ = 0, total_rows_ = 0, dropped_rows_ = 0;
+  size_t cap_ = 0, total_rows_ = 0, dropped_rows_ = 0, hwm_rows_ = 0;
   bool bounded_ = false;
 };
 
@@ -95,8 +108,34 @@ class LogWriter {
   double max_flush_ms() const { return max_flush_ms_.load(); }
   // raw/counts.csv: the header once, then one row per flush (t_mono, then what row() appends)
   void set_counts(const std::string& header, std::function<void(std::string&)> row);
+  // (go-session0-fixes 2.4) called first in every flush, on the writer thread: the node's console lines leave the
+  // executor callbacks and the solver thread this way (no blocking console or file write on a real-time path)
+  void set_console(std::function<void()> drain) { console_ = std::move(drain); }
+  // (go-session0-logging 3.1) every file call checked: per file the failed calls, the short writes and the last
+  // errno; and the time of each step of a flush (maxima). As JSON for node_summary.json's "writer"; after stop().
+  std::string stats_json() const;
+  long write_errors() const;  // failed calls + short writes, over all files
 
  private:
+  struct FileStat {
+    std::string name;
+    long fails = 0, short_writes = 0;
+    int last_errno = 0;
+  };
+  FILE* open_(const std::string& name);
+  void put_(size_t fi, FILE* f, const void* p, size_t size, size_t n);  // fwrite, checked (and the test faults)
+  void sync_(size_t fi, FILE* f);                                          // fflush + fdatasync, checked and timed
+  std::vector<FileStat> fstat_;  // per file: the logs (same order), then events, threads, counts
+  size_t fi_ev_ = 0, fi_th_ = 0, fi_cn_ = 0;
+  double st_console_ = 0, st_logs_ = 0, st_events_ = 0, st_proc_ = 0, st_counts_ = 0, st_sync_ = 0;
+  std::string st_sync_file_;
+  // test hooks (environment, read once): X500_TEST_WRITER_STALL="START_S,DURATION_S" (one sleep inside the first
+  // flush after START_S); X500_TEST_WRITER_FAULT="short:N" or "error:N" (flush N, the first log file)
+  double stall_at_ = -1, stall_s_ = 0, t_start_ = 0;
+  bool stalled_ = false;
+  std::string fault_kind_;
+  long fault_flush_ = -1;
+  bool fault_done_ = false;
   void run();
   std::string dir_;
   std::vector<Log*> logs_;
@@ -106,6 +145,7 @@ class LogWriter {
   FILE* th_ = nullptr;
   FILE* cn_ = nullptr;
   std::function<void(std::string&)> counts_;
+  std::function<void()> console_;
   double interval_s_;
   std::function<void(std::string&)> events_;
   std::thread thread_;

@@ -10,89 +10,170 @@
 - the §2 table filled at p99;
 - the bandwidth within the §4 estimates.
 
-**Labels:** bench, props off. No flight claim. Prepared 2026-12-10 (go-step4-readiness); not yet run.
+**Labels:** bench, props off. No flight claim. Prepared 2026-12-10 (go-step4-readiness, go-step4-lab); not yet run.
 
 **References** to your `measurement_procedure.md` (this document does not change it):
 - §0: safety;
 - §9: the companion link, TELEM2, the parameters;
 - §10: OptiTrack.
 
+**Each read-out you send back is numbered R1–R8;** the list is at the end.
+
 ---
 
-## Before the session (once)
-1. **The node is built on the board** (`cpp_session_a.sh` passed, 2026-12-09), and the files are staged: `stage_hilk.sh`, run from the worktree.
-2. **The agent on the KV260:** `MicroXRCEAgent`, as used for the 2026-11-26/27 link tests. Check `command -v MicroXRCEAgent`.
-3. **The serial device:** the user `ubuntu` must be able to open the USB-UART adapter (`/dev/ttyUSB0`). Check with `groups` that `dialout` is listed. If not, one `sudo` step (once; it takes effect at the next login):
+## Before the session
+### A. Once, on the board
+1. **The agent on the KV260:** `MicroXRCEAgent`, as used for the 2026-11-26/27 link tests. Check `command -v MicroXRCEAgent`.
+2. **The serial device:** the user `ubuntu` must be able to open the USB-UART adapter (`/dev/ttyUSB0`). Check with `groups` that `dialout` is listed. If not, one `sudo` step (once; it takes effect at the next login):
    ```
    sudo usermod -aG dialout ubuntu                                                       # (sudo)
    ```
 
-## The session
+### B. Session 0: the rehearsal on the board, without the Pixhawk (go-step4-lab 2.2; go-session0-fixes 3)
+**Why:** the board's node must be rebuilt from the staged sources (`step4_board.sh` refuses a binary whose source stamp differs). The first session 0 (2026-12-10) found two defects, fixed since:
+- the solve server lost queued requests after a stall (Python 3.10 text-mode socket I/O);
+- an SD-card write stall blocked the node's callbacks.
+
+This rehearsal proves on the board, before the lab:
+- the build and identity (19 cases, `pert_sysid2` included);
+- the source stamp;
+- the localhost-only DDS setup for the node;
+- dry mode;
+- the solve chain at step 4's flags (run A);
+- **run B:** the same under a 1 GiB write to the SD card.
+
+**The 6C stays unplugged; no agent runs.**
+
+3. **Stop the W8 server if it runs** (Ctrl-C in its terminal). Then, **on the PC, from the worktree** (each asks for the board's password):
+   ```
+   cd ~/Documents/UTU-Doctorate/nmpc_hls/.claude/worktrees/agent-a7f53c7be12d59b73
+   bash app/kria-pynq/board_px4cl/stage_hilk.sh
+   bash app/kria-pynq/board_px4cl/stage_px4cl.sh
+   ```
+   `stage_px4cl.sh` brings the fixed server (`px4cl_server.py`) and its launcher (`serve_px4cl.sh`: the per-solve CSV in `/dev/shm`). It also copies the overlays again, identical; it prints their sha256.
+4. **On the KV260:**
+   ```
+   # terminal 1: the W8 solve server, restarted with the staged files (prep only after a reboot)
+   sudo bash ~/x500_hil/prep_px4cl.sh overlay-px4cl-w8                                   # (sudo; after a reboot only)
+   sudo bash ~/x500_hil/serve_px4cl.sh overlay-px4cl-w8                                  # (sudo)
+   # terminal 2: the rehearsal (no sudo; about 35 min: the build and identity, then two 120 s dry runs)
+   bash ~/x500_hil/hilk/app/kria-pynq/board_px4cl/step4_rehearsal.sh
+   ```
+   **What it does, stopping at the first failure:**
+   - `cpp_session_a.sh`, the stamp check, then `sync` and a 10 s wait;
+   - **run A:** a 120 s dry run against `bench_pub.py` (a recorded flight replayed, `vehicle_status` with system ID 2, a synthetic `timesync_status`, all on this board only). The node's console and a 1 Hz I/O sampler are kept in `/dev/shm`;
+   - **run B:** the same, with `dd` writing 1 GiB to `~/x500_hil` from 10 s into the run. It needs 3 GiB free on the card, and the file is deleted after the run;
+   - **the checks of each run:**
+     - complete, 0 commands, no solver-thread error, missed ticks ≤ 1 %;
+     - every topic received, ID 2, 50 Hz;
+     - no fixed-hover ticks;
+     - the gates over all ticks;
+     - no callback above 20 ms;
+     - the I/O maxima;
+   - **run B's validity:** its dirty and writeback pages must peak at ≥ 10 × run A's and ≥ 100 MiB.
+
+   Its last lines read "REHEARSAL PASSED", or say what failed or was invalid.
+5. **Copy the archive to the PC** (R1):
+   ```
+   scp ubuntu@10.42.0.29:'~/x500_hil/step4_rehearsal_*.tar.gz' ~/nmpc_sim/logs/x500_sitl/step4/
+   ```
+   The agent checks it. The lab session starts only after that check passes (STOP C2).
+
+## The lab session
 ### Safety (procedure §0)
-4. **Props off,** checked by eye on all four motors. The battery is connected only to power the 6C (or the 6C runs on USB power from QGroundControl, see step 7).
-5. **Test the RC kill switch:** PX4 reports it in QGroundControl.
+6. **Props off,** checked by eye on all four motors. The battery is connected only to power the 6C (or the 6C runs on USB power from QGroundControl).
+7. **Test the RC kill switch:** PX4 reports it in QGroundControl.
    - **Nothing in this session sends a command:** the node in dry mode has no `vehicle_command` publisher, and the PX4 shell steps below are read-only.
-   - **Do not arm** from QGroundControl or the RC during the runs.
+   - **Do not arm** from QGroundControl or the RC during the runs, and do not change the flight mode.
 
 ### Wiring (procedure §9)
-6. **The cable:** TELEM2 of the 6C to the USB-UART adapter on the KV260, as procedure §9 describes:
+8. **The cable:** TELEM2 of the 6C to the USB-UART adapter on the KV260, as procedure §9 describes:
    - 3.3 V;
    - TX↔RX crossed, GND connected, RTS/CTS if available;
    - **never the 5 V pin**.
 
-   Keep the KV260's Ethernet cable to the PC for SSH. ROS 2 stays on the board (step 10's localhost-only setting).
+   Keep the KV260's Ethernet cable to the PC for SSH. ROS 2 stays on the board (the localhost-only setting).
 
-### Read-only checks on the 6C (QGroundControl, MAVLink Console; or the parameter list)
-7. **Read these out and note them,** without changing anything:
+### The parameters (QGroundControl, MAVLink Console; or the parameter list)
+9. **Read these out and note them** (R2), without changing anything except `SDLOG_MODE` (step 10):
 
    | Parameter | Expected | Why |
    |---|---|---|
-   | `MAV_SYS_ID` | 2, as found on 2026-11-26 | Since the go-step4-readiness fix, the node addresses its commands to the vehicle's own ID (from `vehicle_status`); dry mode sends none |
+   | `MAV_SYS_ID` | 2, as found on 2026-11-26 | The node logs the vehicle's ID from `vehicle_status`; the smoke run checks for 2 (dry mode sends no command) |
    | `UXRCE_DDS_CFG` | TELEM2 | The agent's port |
    | `SER_TEL2_BAUD` | 921600 | The link rate §4 assumes |
    | `UXRCE_DDS_DOM_ID` | 0 | Must equal the `ROS_DOMAIN_ID` on the board (`step4_board.sh` uses 0; set `STEP4_DOMAIN` if not) |
-   | `UXRCE_DDS_SYNCT` | 1 | The time sync: the analysis needs it |
-   | `SDLOG_MODE` | **see below** | Whether PX4 logs while disarmed |
+   | `UXRCE_DDS_SYNCT` | 1 | The time sync: the analysis needs it, and the smoke run stops on 0 `timesync_status` messages |
+   | `SDLOG_MODE` | 1 (step 10) | Whether PX4 logs while disarmed |
    | `SDLOG_PROFILE` | the default bit set | `offboard_control_mode` (10 Hz), `trajectory_setpoint` (5 Hz) and `timesync_status` (1 Hz) are in the default profile |
 
-   **About `SDLOG_MODE`:**
-   - **0 (the PX4 default, "when armed until disarm"):** a props-off session that never arms writes **no ULog**, so the up-link cannot be measured from it.
-   - **1 (from boot) or 2:** the ULog covers the session.
-
-   Procedure §7 already asks for "log from boot" for the hover flights, so it may be set already. **If it is 0, the decision is yours (a PX4 parameter change):**
-   - set it to 1 for this session;
-   - or accept the up-link as an *estimate*: the timesync RTT minus the measured down-link, labelled as such by the analysis.
+10. **`SDLOG_MODE` (the plan: option (a)):**
+    - **0 (the PX4 default, "when armed until disarm")** writes **no ULog** in a session that never arms, so the up-link cannot be measured.
+    - **If it reads 0, set it to 1** ("from boot until disarm") in QGroundControl, as your own step. **Then reboot the 6C** from QGroundControl (Vehicle Setup → Parameters → Tools → Reboot Vehicle): at d6f12ad, `src/modules/logger/module.yaml` marks `SDLOG_MODE` `reboot_required: true`. Do this **before starting the agent**.
+    - **Confirm the log runs:** type `logger status` in the MAVLink console. It is read-only and prints the running log file (R3).
+    - **Mode 1 and the later hover flights:** mode 1 ends a log at each disarm. Whether to keep 1 for procedure §7's flights is your choice later, not now.
+    - **If you decline:** keep 0. The analysis then prints a labelled RTT-based estimate of the up-link, and step 4's stop criterion is reported as not met for the up-link.
 
 ### Start-up on the KV260 (the board commands, one block)
-8. **On the KV260:**
-   ```
-   # terminal 1: the W8 solve server (as for HIL-K; prep only after a reboot)
-   sudo bash ~/x500_hil/prep_px4cl.sh overlay-px4cl-w8                                   # (sudo; after a reboot only)
-   sudo bash ~/x500_hil/serve_px4cl.sh overlay-px4cl-w8                                  # (sudo)
-   # terminal 2: the agent on TELEM2, restricted to this board (the same Fast DDS profile as the node)
-   source /opt/ros/humble/setup.bash
-   FASTRTPS_DEFAULT_PROFILES_FILE=~/x500_hil/hilk/app/kria-pynq/board_px4cl/fastdds_localhost.xml \
-     MicroXRCEAgent serial --dev /dev/ttyUSB0 -b 921600 2>&1 | tee ~/x500_hil/step4_agent_$(date +%H%M%S).log
-   #   wait until PX4 has connected: the agent prints the session and its topics; QGroundControl's MAVLink console
-   #   shows "uxrce_dds_client status: Running, connected"
-   # terminal 3: the three dry runs of 300 s (no sudo; about 16 min)
-   bash ~/x500_hil/hilk/app/kria-pynq/board_px4cl/step4_board.sh 3 300
-   ```
-   **The only `sudo` lines:**
-   - the server (as always);
-   - the `dialout` group (step 3), if needed;
-   - `rmem` is not needed here: the node and the agent are on the same board.
+11. **On the KV260, in this order** (the server refuses to start while an agent runs):
+    ```
+    # terminal 1: the W8 solve server FIRST (prep only after a reboot)
+    sudo bash ~/x500_hil/prep_px4cl.sh overlay-px4cl-w8                                   # (sudo; after a reboot only)
+    sudo bash ~/x500_hil/serve_px4cl.sh overlay-px4cl-w8                                  # (sudo)
+    #   optional for step 4: the server on loopback only (the node is on the same board; SSH over the cable is unaffected)
+    #   sudo env BIND=127.0.0.1 bash ~/x500_hil/serve_px4cl.sh overlay-px4cl-w8           # (sudo; instead of the line above)
+    # terminal 2: the agent on TELEM2, restricted to this board (the same Fast DDS profile as the node)
+    source /opt/ros/humble/setup.bash
+    FASTRTPS_DEFAULT_PROFILES_FILE=~/x500_hil/hilk/app/kria-pynq/board_px4cl/fastdds_localhost.xml \
+      MicroXRCEAgent serial --dev /dev/ttyUSB0 -b 921600 2>&1 | tee /dev/shm/step4_agent_$(date +%H%M%S).log
+    #   (the agent's console goes to /dev/shm, not to the SD card: a tee that blocks on the card would block the agent,
+    #   the live link to the 6C; step4_board.sh copies it into each archive, and step 15 copies it at the end)
+    #   wait until PX4 has connected: the agent prints "session established" and "participant created"; the MAVLink
+    #   console's `uxrce_dds_client status` shows it running and connected
+    # terminal 3: the smoke run, 60 s (no sudo)
+    bash ~/x500_hil/hilk/app/kria-pynq/board_px4cl/step4_board.sh smoke
+    # terminal 3, only after "SMOKE RUN PASSED": the three dry runs of 300 s (no sudo; about 16 min)
+    bash ~/x500_hil/hilk/app/kria-pynq/board_px4cl/step4_board.sh runs 3 300
+    ```
+    **The only `sudo` lines:**
+    - the server (as always);
+    - the `dialout` group (step 2), if needed;
+    - `rmem` is not needed here: the node and the agent are on the same board.
 
-9. **During each run, in QGroundControl's MAVLink console:** type `uxrce_dds_client status` once in the middle of the run, and note the two lines `Payload tx: … B/s` and `Payload rx: … B/s`. tx is PX4 → agent (down); rx is agent → PX4 (up). These are the measured bandwidth, payload only. (The UART's own byte counters, `/proc/tty/driver/usbserial`, are root-only on Linux: checked on the PC, not on the board. So without `sudo`, PX4's figures plus the analysis's estimate from the message counts are what this session has.)
+    **Off the SD card during the runs** (go-session0-fixes 2.4): before each run, `step4_board.sh` runs `sync`. It keeps the node's console and a 1 Hz I/O sampler in `/dev/shm`, and copies them, with the server's per-solve CSV (`/dev/shm/x500_serve_*.csv`), into the run folder after the run.
+
+    **The server's address:** `step4_board.sh` reads it from the socket the server listens on, so it follows the server's `BIND` (10.42.0.29 by default, 127.0.0.1 with the optional line). There is no address to keep in step with it. If nothing listens on port 5760, the refusal says so.
+
+12. **The smoke run (R4).** Every line is a verdict:
+    - received counts for odometry, local position, `vehicle_status`, `timesync_status` and failsafe flags;
+    - the vehicle's ID from `vehicle_status`, expected 2;
+    - `dds_decode_errors` 0; vehicle_commands 0; PX4 never armed, never Offboard;
+    - **the agent's UDP sockets:** the agent's log does not show its DDS interfaces (v2.4.3 prints "participant created" only), so the script reads the sockets the agent's process holds (`ss -uanp`, no sudo). PASS means loopback and the discovery multicast group only.
+
+    **If it prints "STOPPED":** stop the session and send the output (R4) as it stands. No retries with changed settings. For example, 0 `timesync_status` means `UXRCE_DDS_SYNCT` isn't 1, or the export is missing.
+
+13. **During each 300 s run, in the MAVLink console:** type `uxrce_dds_client status` once in the middle of the run. Note the two lines `Payload tx: … B/s` and `Payload rx: … B/s` (R5). tx is PX4 → agent (down); rx is agent → PX4 (up). These are the measured bandwidth, payload only. (The UART's own byte counters, `/proc/tty/driver/usbserial`, are root-only on Linux: checked on the PC, not on the board. So without `sudo`, PX4's figures plus the analysis's estimate from the message counts are what this session has.)
 
 ### After the runs
-10. **What `step4_board.sh` prints per run:** "node exit 0 (done: complete dry run: 300.0 s)" and "vehicle_commands 0". Anything else: stop and send the output.
-11. **Copy to the PC:**
+14. **What `step4_board.sh runs` prints:**
+    - each run's verdict lines, then "ALL 3 RUNS PASSED their checks";
+    - or "STOPPED at once" after a failed check, with no further run. Then stop and send the output (R6).
+
+    It stops at once on:
+    - a node exit other than 0;
+    - a vehicle_command count other than 0;
+    - a DDS decode error;
+    - PX4 armed or in Offboard;
+    - a wrong vehicle ID;
+    - a PX4 topic received 0 times.
+15. **Copy to the PC** (R7):
     ```
     scp ubuntu@10.42.0.29:'~/x500_hil/step4_runs/*.tar.gz' ~/nmpc_sim/logs/x500_sitl/step4/
+    # first, on the KV260 after stopping the agent (Ctrl-C in terminal 2):  cp /dev/shm/step4_agent_*.log ~/x500_hil/
+    scp ubuntu@10.42.0.29:'~/x500_hil/step4_agent_*.log' ~/nmpc_sim/logs/x500_sitl/step4/
     ```
-12. **Download the ULog** of the session from the 6C (QGroundControl: Analyze Tools → Log Download, the newest log) into `~/nmpc_sim/logs/x500_sitl/step4/`. Only if `SDLOG_MODE` ≠ 0; see step 7.
-13. **On the PC (the agent can run these):**
+16. **Download the ULog** of the session from the 6C (QGroundControl: Analyze Tools → Log Download, the newest log) into `~/nmpc_sim/logs/x500_sitl/step4/` (R8). Only if `SDLOG_MODE` was 1; see step 10.
+17. **On the PC (the agent runs these):**
     ```
     docker run --rm -v ~/nmpc_sim/logs/x500_sitl/step4:/d nmpc-jazzy-px4:2026-11 \
       ulog2csv -m offboard_control_mode,trajectory_setpoint,timesync_status -o /d/ulog_csv /d/<log>.ulg
@@ -100,14 +181,17 @@
       --synct 1 --payload-tx <B/s> --payload-rx <B/s>
     ```
 
-## What to read out to the agent afterwards
-- **The parameter values** of step 7, `SDLOG_MODE` included.
-- **The six payload figures** of step 9 (tx and rx, per run).
-- **Where the files are:** the board archive (step 11), the ULog (step 12), and the agent's log from terminal 2.
+## The read-outs to send back
+- **R1:** session 0's archive `step4_rehearsal_*.tar.gz` (step 5), and its last lines.
+- **R2:** the parameter values of step 9.
+- **R3:** whether `SDLOG_MODE` was changed and the 6C rebooted, and the `logger status` output (step 10).
+- **R4:** the smoke run's output (step 12).
+- **R5:** the six payload figures (tx and rx, per run; step 13).
+- **R6:** the output of `step4_board.sh runs` (step 14).
+- **R7:** the archives and the agent's log, copied (step 15).
+- **R8:** the ULog (step 16).
 - **Anything unusual:**
-  - a refusal by `step4_board.sh`;
-  - a node exit other than 0;
-  - a "vehicle_commands" count other than 0;
+  - a refusal by a script;
   - PX4 warnings in QGroundControl;
   - the 6C arming or changing mode (it must not).
 
