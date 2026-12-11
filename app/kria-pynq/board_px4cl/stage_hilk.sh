@@ -6,7 +6,8 @@
 # 2026-12-09 also the C++ node's sources (app/x500/cpp), its identity tools and cpp_board_check.sh (go-cpp-node 2.4). The solve
 # server and overlays (~/x500_hil, stage_px4cl.sh) are not touched. Since 2026-12-10 also step4_board.sh and
 # fastdds_localhost.xml (go-step4-readiness; docs/x500/step4_procedure.md), and since go-step4-lab step4_lib.sh,
-# step4_rehearsal.sh and sitl/step4_check.py. Starts nothing on the board.
+# step4_rehearsal.sh and sitl/step4_check.py; since go-cube-supervisor-desk desk_mocap.py, sitl/sup_check.py and
+# sup_board.sh. Starts nothing on the board.
 set -euo pipefail
 K=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 X=$(cd "$K/../x500" && pwd)
@@ -21,6 +22,7 @@ FILES_X="sitl/arena_node.py sitl/px4_iface.py build_px4cl.py charged_delay.py hi
  params/bench/bench_hilw8_c3n_R1_seed7.npz params/bench/bench_hilw8_c3n_R2_seed7.npz params/bench/bench_hilw8_c3n_R1_seed8.npz
  params/bench/bench_hilw8_c3n_R2_seed8.npz
  sitl/cpp_tape.py sitl/cpp_identity.py sitl/cpp_identity_all.py sitl/cpp_vectors.py sitl/cpp_arena.py sitl/step4_check.py
+ desk_mocap.py sitl/sup_check.py
  params/bench/bench_replies_hilw8_c3n_R1_seed6.npz params/bench/bench_replies_hilw8_c3n_R2_seed6.npz
  params/bench/bench_replies_hilw8_c3n_R1_seed7.npz params/bench/bench_replies_hilw8_c3n_R2_seed7.npz
  params/bench/bench_replies_hilw8_c3n_R1_seed8.npz params/bench/bench_replies_hilw8_c3n_R2_seed8.npz"
@@ -33,7 +35,7 @@ cp "$K/quadrotor.py" "$T/app/kria-pynq/"
 cp "$K/board_px4cl/hilk_runner.py" "$K/board_px4cl/hilk_start.sh" "$K/board_px4cl/hilk_check.sh" \
    "$K/board_px4cl/replay_board.sh" "$K/board_px4cl/bench_board.sh" "$K/board_px4cl/cpp_board_check.sh" "$K/board_px4cl/cpp_session_a.sh" \
    "$K/board_px4cl/step4_board.sh" "$K/board_px4cl/fastdds_localhost.xml" "$K/board_px4cl/step4_lib.sh" \
-   "$K/board_px4cl/step4_rehearsal.sh" \
+   "$K/board_px4cl/step4_rehearsal.sh" "$K/board_px4cl/sup_board.sh" \
    "$T/app/kria-pynq/board_px4cl/"
 # (go-cpp-node 2.4) the C++ node's sources, for the next go's board build (nothing is built or started here)
 (cd "$X" && find cpp -type f \( -name '*.hpp' -o -name '*.cpp' -o -name CMakeLists.txt -o -name package.xml \)) |

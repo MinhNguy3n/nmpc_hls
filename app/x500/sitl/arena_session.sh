@@ -129,6 +129,15 @@ elif [ "${NODE_IMPL:-python}" = cpp ]; then
   # CPP_NODE_BIN (2026-12-10): another build of the node (e.g. a committed one, for a before/after check)
   LAUNCH=("${CPP_NODE_BIN:-$HOME/x500_cpp/build_jazzy/x500_node}" --points-dir "$HERE/../params/px4cl_points"); LOGF="$OUT/arena.log"
 else LAUNCH=(python3 -u -B "$HERE/arena_node.py"); LOGF="$OUT/arena.log"; fi
+# go-cube-supervisor-desk 2.8 (2026-12-11): SUP_TEST=T1..T4, the desk test's SITL rehearsal: sup_inject.py monitors PX4,
+# injects outside the node (mocap cut, SIGKILL, commander disarm -f) and holds the session until PX4 disarms
+INJ_PID=
+if [ -n "${SUP_TEST:-}" ]; then
+  python3 -u -B "$HERE/sup_inject.py" --test "$SUP_TEST" --node-log "$LOGF" --out "$OUT" --px4-bin "$B/bin" \
+    > "$OUT/sup_inject.log" 2>&1 &
+  INJ_PID=$!
+  PIDS+=($INJ_PID)
+fi
 "${LAUNCH[@]}" --mode "$MODE" --ref "$REF" --yaw-mode "$YAW_MODE" --seed "$SEED" \
   --solver "$SOLVER" --charge-mode "$CHARGE" --duration "$DURATION" --stall-at "$STALL_AT" --stall-s "$STALL_S" --lead "$LEAD" --weights "$WEIGHTS" --px4cl-point "$PX4CL_POINT" \
   --gt-topic "$GT" --out "$OUT" $([ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote "$REMOTE") $([ -n "${REMOTE_MODEL:-}" ] && [ -n "$REMOTE" ] && [ "$MODE" = px4cl ] && echo --remote-model "$REMOTE_MODEL") $([ "${REF_START:-0}" = 1 ] && echo --ref-start) --state-est "${STATE_EST:-node}" ${NODE_ARGS:-} 2>&1 | tee "$LOGF" \
@@ -136,6 +145,11 @@ else LAUNCH=(python3 -u -B "$HERE/arena_node.py"); LOGF="$OUT/arena.log"; fi
 rc=${PIPESTATUS[0]}
 if [ "${NODE_IMPL:-python}" = cpp ] && [ "${HILK:-0}" != 1 ]; then   # the Python node's layout (arena.json, *.npz)
   python3 -B "$HERE/cpp_arena.py" "$OUT" >> "$LOGF" 2>&1 || echo "cpp_arena.py failed (see $LOGF)"
+fi
+if [ -n "$INJ_PID" ]; then                 # (SUP_TEST) PX4's own reaction runs to its end, then the sequence check
+  for _ in $(seq 480); do kill -0 $INJ_PID 2>/dev/null || break; sleep 0.5; done
+  python3 -B "$HERE/sup_check.py" "$OUT" --test "$SUP_TEST" --json "$OUT/sup_check.json" > "$OUT/sup_check.txt" 2>&1
+  tail -1 "$OUT/sup_check.txt"
 fi
 kill -INT $MOCAP_PID 2>/dev/null; sleep 2
 if [ -n "$CAM_PID" ]; then kill -INT $CAM_PID 2>/dev/null; for _ in $(seq 20); do kill -0 $CAM_PID 2>/dev/null || break; sleep 0.5; done; fi

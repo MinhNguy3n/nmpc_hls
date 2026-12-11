@@ -70,8 +70,12 @@ arena)
     -e DURATION="${DURATION:-60}" -e STALL_AT="${STALL_AT:-0}" -e STALL_S="${STALL_S:-1.0}" -e TAG="${TAG:-}" \
     -e LEAD="${LEAD:-0.0}" -e STAGE="${STAGE:-s2}" -e WEIGHTS="${WEIGHTS:-1}" -e MODEL="${MODEL:-x500_sniff_mocap}" \
     -e PX4CL_POINT="${PX4CL_POINT:-mockup_s5a}" -e REMOTE="${REMOTE:-}" -e REMOTE_MODEL="${REMOTE_MODEL:-}" -e NODE_ARGS="${NODE_ARGS:-}" -e HILK="${HILK:-0}" -e HILK_CHECK="${HILK_CHECK:-0}" -e GT_OFF="${GT_OFF:-0}" -e CLOCK_RELAY="${CLOCK_RELAY:-0}" -e REF_START="${REF_START:-0}" -e STATE_EST="${STATE_EST:-node}" \
-    -e NODE_IMPL="${NODE_IMPL:-python}" -e CPP_SOLVER="${CPP_SOLVER:-}" -e RECORD_CAMS="${RECORD_CAMS:-0}" -e PX4_SYSID="${PX4_SYSID:-}" -e CPP_NODE_BIN="${CPP_NODE_BIN:-}" \
+    -e NODE_IMPL="${NODE_IMPL:-python}" -e CPP_SOLVER="${CPP_SOLVER:-}" -e RECORD_CAMS="${RECORD_CAMS:-0}" -e PX4_SYSID="${PX4_SYSID:-}" -e CPP_NODE_BIN="${CPP_NODE_BIN:-}" -e SUP_TEST="${SUP_TEST:-}" \
     "$IMAGE" bash /home/ubuntu/nmpc_hls/app/x500/sitl/arena_session.sh
+  ;;
+suppin)
+  # go-cube-supervisor-H1 2.2 (2026-12-11): the desk test's PC check, the pinned vehicle (sitl/suppin_session.sh)
+  docker run "${ARGS[@]}" -e SUP_TEST="${SUP_TEST:?SUP_TEST}" "$IMAGE" bash /home/ubuntu/nmpc_hls/app/x500/sitl/suppin_session.sh
   ;;
 stock-check)
   # S0 item 5: stock gz_x500, headless; results in ~/nmpc_sim/logs/x500_sitl/stock_check_<time>/

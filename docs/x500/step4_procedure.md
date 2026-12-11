@@ -376,3 +376,65 @@ C4. **The parameter setup, set (not only read) on this board, in QGroundControl:
 **The check:** the node's summary counts Fast DDS decode errors from its log (`arena.json` → `dds_decode_errors`). A stray participant shows there.
 
 **The mocap forwarder (step 7, later):** OptiTrack's pose must reach PX4 as `vehicle_visual_odometry` through the same agent. A forwarder on the board would have to be a Humble process too, inside the same localhost-only profile, fed from the PC by a non-DDS channel (UDP or TCP) so that no PC participant joins. Not built yet.
+
+## Supervisor and failsafe desk test (Cube Orange+; go-cube-supervisor-desk, 2026-12-11)
+**Label:** "bench, CubePilot Cube Orange+ on the desk, no motors or ESCs, PX4 v1.17.0: supervisor and failsafe desk test".
+- **What it is:** the node's own commands and PX4's responses on real PX4 hardware, before the 6C: the Offboard request, arming, the supervisor's hold and `NAV_LAND`, the "disarmed" stop, and PX4's own failsafe when the node's stream stops. Dry mode (step 4) sends none of them.
+- **What it is not:** the test that counts for plan step 13. That is the same test on the 6C in the X500, props off, later, with the same tools and its own go. Not a flight result; never in a paper.
+- **The node is unchanged** (stamp `087493decc2f`) and runs in its normal mode, the code path that will fly. Every fault is injected outside it: by the pose source, by killing the node, or by the user.
+
+### What runs
+- **`app/x500/desk_mocap.py`** (on the board, user `ubuntu`, no sudo): a fixed external-vision pose, the only position source, 50 Hz (the lower end of `real_link_plan.md` §4's 50–100 Hz for this stream).
+  - `/fmu/in/vehicle_visual_odometry`: NED position, `q` FRD→NED, velocity NaN; `timestamp` = `timestamp_sample` = the capture time on the board's clock. With `UXRCE_DDS_SYNCT` = 1 PX4's client maps both to PX4 time (`Tools/msg/templates/ucdr/msg.h.em:167-169`), the timesync the node's topics already use.
+  - `/x500/mocap_pose` (ENU, the capture stamp): what the node's freshness check reads (`T_FRESH` 0.1 s).
+  - Injections, each logged with its start and end: `--cut A:D` (no frames), `--drift A:D:VE,VN,VU` (not used in T0–T4); anchored on the node's "phase active" (SIGUSR1 from `sup_board.sh`).
+  - It also monitors PX4 (read only: `vehicle_status`, `vehicle_land_detected`, `failsafe_flags`, `vehicle_command_ack`), so PX4's side is recorded even when the node is gone (T3).
+  - Written so an OptiTrack source can replace the fixed pose later (plan step 7).
+- **`app/kria-pynq/board_px4cl/sup_board.sh TEST`** (on the board, no sudo, one test per call): the step-4 refusals and archive pattern; `desk_mocap` first for 10 s; refuses unless PX4 reports disarmed with a valid local position; then the node (the step-4 flags without `--dry`); the injection; then it waits until PX4 reports disarmed (at most 60 s) and runs `sitl/sup_check.py`.
+- **`app/x500/sitl/sup_check.py`** (on the board): the pass rule, each test's sequence in the expected order. Also fails on any arming before the node's first event or after the final disarm.
+- **`app/x500/analyze_sup.py`** (on the PC): the sequences again, plus the descriptive timing chains from the ULog, mapped to the board's clock through `timesync_status`; the board checked from the ULog (`--fc cube-orange-plus`).
+
+### The pose: 5 cm below the start point (T1–T4), or on the desk (T0)
+- **Why not exactly at `p_start`:** PX4's position controller starts a takeoff only while the setpoint is above the estimate (`src/modules/mc_pos_control/MulticopterPositionControl.cpp:466-472`, a strict `<`). Otherwise it forces zero thrust (`:512-519`), the land detector stays "landed", no takeoff is detected, and commander auto-disarms `COM_SPOOLUP_TIME` + `COM_DISARM_PRFLT` = 1 + 10 = 11 s after arming (`src/modules/commander/Commander.cpp:2294-2304`), in the middle of the node's run. With the pose exactly at `p_start`, which of the two happens would depend on EKF noise in z.
+- **Pose "start"** = `p_start` (2, 0, 1.5 m ENU, yaw north) lowered by 5 cm: the setpoint is always above the estimate, so the takeoff ramp starts and is detected (`Commander.cpp:2136-2140`); after that the pre-flight disarm no longer applies. 5 cm is inside the node's settle tolerance (`SETTLE_POS` 0.10 m), so the node settles after 1 s and reaches active. `COM_DISARM_PRFLT` stays at its default.
+- **Pose "desk"** (T0) = the same x, y and yaw at z = 0: the setpoint is 1.5 m above, the takeoff is detected the same way, and the node never settles: its 30 s `TAKEOFF_MAX` fails the takeoff.
+- **"Flying" on the desk:** after the detected takeoff PX4 believes it is flying: the thrust setpoint stays high, the land detector reports not landed, the outputs (nothing connected) run as in flight. A normal disarm is then refused ("Disarming denied: not landed", `Commander.cpp:643-662`): **the abort is a forced disarm**, `commander disarm -f` in the MAVLink console, or unplugging the Cube.
+
+### What PX4 v1.17.0 should do (from the source at d6f12ad; the expectations sup_check.py checks)
+| Test | Injection | The node | PX4 |
+|---|---|---|---|
+| T1 (baseline, first) | none; pose start | Offboard request, ARM, takeoff settles, hover_start 3 s, active 40 s, hold_end 3 s, `NAV_LAND`, done "complete" | Offboard (nav 14), armed; `NAV_LAND` → AUTO_LAND (nav 18; always accepted, `Commander.cpp:1093-1101`); landed; auto-disarm 2 s later (`COM_DISARM_LAND`, `Commander.cpp:2286-2290`) |
+| T0 | none; pose desk | as T1 to takeoff; after 30 s the supervisor's `takeoff` failure, hold 2 s, `NAV_LAND`, done "failed" | as T1: Offboard, armed, takeoff detected; AUTO_LAND, landed, auto-disarm |
+| T2 | `desk_mocap` cuts both topics for 3 s, 10 s into active; pose start | `stale` (mocap age > 0.1 s), hold 2 s, `NAV_LAND`, done "failed" | AUTO_LAND, landed, auto-disarm. The 3 s cut is shorter than `EKF2_NOAID_TOUT` (5 s, `ekf2/module.yaml:76-83`): PX4's local position stays valid, so PX4's own EV-loss reaction is not part of T2 |
+| T3 | the node SIGKILLed 10 s into active; pose start | nothing (gone) | after `COM_OF_LOSS_T` (1.0 s) `offboard_control_signal_lost` (`commander/HealthAndArmingChecks/checks/offboardCheck.cpp:40-65`); the fallback chain (`commander/failsafe/failsafe.cpp:659-705`): `COM_OBL_RC_ACT` 0 = Position mode → no RC → `NAV_RCL_ACT` (default 2, Return) → RTL needs a global position (`commander/ModeUtil/mode_requirements.cpp:126-141`), which EV alone does not give → Land (`commander/failsafe/framework.cpp:574-592`): AUTO_LAND (nav 18), landed, auto-disarm |
+| T4 | 10 s into active, the user: `commander disarm -f` | `disarmed` → done "failed" (no land phase) | disarmed at once (forced) |
+
+- **Every test:** Offboard first, then armed (the node requests Offboard while disarmed, then arms once `pre_flight_checks_pass`).
+- **Not determinable from the source alone:** how long PX4 needs, after AUTO_LAND starts, to reach "landed" on the desk. The PC check with a pinned SITL vehicle (go-cube-supervisor-H1 §2.2; `sitl/gen_pinned.py`, `sitl/suppin_session.sh`) gives a first figure under the SIL label; the desk session decides. Thrust must fall below `MPC_THR_MIN` + 0.1·(`MPC_THR_HOVER` − `MPC_THR_MIN`) (`land_detector/MulticopterLandDetector.cpp:254-270`), and the vertical-velocity integrator, wound up while "flying" without climbing, has to unwind first. The node waits 40 s in its land phase, `sup_board.sh` 60 s for the disarm. If PX4 never lands, the test stops (exit 7) and the abort is the forced disarm.
+
+### The Cube's parameters for this test (set in QGroundControl before the session)
+| Parameter | Default | Set to | Why (PX4 v1.17.0 source) | Scope |
+|---|---|---|---|---|
+| `EKF2_EV_CTRL` | 0 | 11 (horizontal + vertical position, yaw) | without EV there is no local position, so Offboard with `position` = true is refused (`offboardCheck.cpp:53-65`) | **also for the X500** (plan step 7; procedure §10) |
+| `EKF2_HGT_REF` | 1 (GPS) | 3 (vision); reboot | the height from EV, not the baro (`ekf2/EKF/aid_sources/external_vision/ev_height_control.cpp:163-172`) | **also for the X500** |
+| `EKF2_MAG_TYPE` | 0 | 5 (none) | the heading from EV yaw; a magnetometer heading that disagrees with EV yaw would fail the heading innovation check (`ev_yaw_control.cpp:147-170`) | **also for the X500** indoors (as in the SITL airframe `x500_est_mocap`) |
+
+- **No parameter is needed only for the desk.** On USB power, with no battery, no RC, no ESCs and no GPS, PX4 v1.17.0's defaults already allow arming in Offboard: USB power counts as valid (`Commander.cpp:2110-2118`); `CBRK_USB_CHK`, `CBRK_IO_SAFETY` default to their "check off" keys; `COM_ARM_CHK_ESCS` = 0; `COM_ARM_WO_GPS` = 1; no RC only blocks modes that need it, and Offboard does not (`checks/modeCheck.cpp:164-181`). The accelerometer, gyroscope and magnetometer were calibrated in C4.
+- **Read only, unchanged** (note them, R10): `COM_OF_LOSS_T` (1.0), `COM_OBL_RC_ACT` (0), `NAV_RCL_ACT`, `NAV_DLL_ACT`, `COM_DISARM_LAND`, `COM_DISARM_PRFLT`, `COM_SPOOLUP_TIME`, `COM_RC_IN_MODE`, `MPC_THR_HOVER`, `MPC_THR_MIN`, `MPC_USE_HTE` (with 1, the default, the land detector uses PX4's running hover thrust estimate, not `MPC_THR_HOVER`: `land_detector/MulticopterLandDetector.cpp:102-107, 137-149`), plus step 9's table (`UXRCE_DDS_PTCFG` = 1 and the rest).
+- **For the 6C repeat:** the three EV parameters carry over (with the real OptiTrack and `EKF2_EV_DELAY` tuned, procedure §10); the pose, the 5 cm and the forced-disarm abort are desk matters; on the X500 with RC, `NAV_RCL_ACT` and `COM_RCL_EXCEPT` decide T3's chain and must be read again.
+
+### Safety (the sheet's first lines)
+- Nothing connected to the Cube's MAIN or AUX outputs (the user checks and confirms).
+- QGroundControl connected over USB, its MAVLink console open. **The abort that always works: unplugging the Cube's USB.** `commander disarm -f` in the MAVLink console is the console way. With nothing connected to the outputs, neither is urgent.
+- The node arms the Cube only inside a test the user starts, one test at a time.
+- No other ROS participant on the vehicle's domain (the step-4 setting: everything on the board, loopback only).
+
+### The run order and the read-outs
+- **Order:** T1 (the baseline) first; then T0, T2, T3, T4. A test whose sequence differs ends the session ("STOPPED", exit 7); any arming or mode change outside a test ends it too; no retries with changed settings.
+- **R list:** R0 `ver all`; R9 the three EV parameters as set; R10 the read-only parameters; R11 `logger status` after the last reboot; R12–R16 each test's `sup_board.sh` output (T1, T0, T2, T3, T4); R17 the copies (`~/x500_hil/sup_runs/*.tar.gz`, the agent log); R18 the session's ULog; and anything unusual (a refusal, QGroundControl warnings).
+- **The analysis (the agent, on the PC):**
+  ```
+  docker run --rm -v ~/nmpc_sim/logs/x500_sitl/sup:/d nmpc-jazzy-px4:2026-11 ulog2csv -m vehicle_command,vehicle_command_ack,vehicle_status,failsafe_flags,actuator_armed,vehicle_land_detected,offboard_control_mode,timesync_status,hover_thrust_estimate,vehicle_thrust_setpoint -o /d/ulog_csv /d/<log>.ulg
+  python3 app/x500/analyze_sup.py <T1>/run1 <T0>/run1 <T2>/run1 <T3>/run1 <T4>/run1 --tests T1,T0,T2,T3,T4 \
+    --ulog-csv ~/nmpc_sim/logs/x500_sitl/sup/ulog_csv --ulog ~/nmpc_sim/logs/x500_sitl/sup/<log>.ulg --fc cube-orange-plus
+  ```

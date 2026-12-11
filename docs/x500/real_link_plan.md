@@ -418,6 +418,9 @@
     enforced, so step 4 exercises neither the supervisor's hold or `NAV_LAND` nor PX4's response to them.
   - **Open before the first flight with the NMPC (step 13):** the supervisor test with the real PX4, props off: the
     commands sent, and PX4's reaction verified. It needs its own go.
+  - **Rehearsal first (go-cube-supervisor-desk, 2026-12-11):** the same tests T0–T4 on the Cube Orange+ on the desk (no
+    motors or ESCs), the node unchanged, a fixed EV pose from the board (`desk_mocap.py`); `step4_procedure.md`,
+    "Supervisor and failsafe desk test". The test that counts for step 13 stays the 6C in the X500, props off.
 
 **Labels throughout:**
 - Steps 1–12 are SIL, HIL in SITL, bench or lab identification.
