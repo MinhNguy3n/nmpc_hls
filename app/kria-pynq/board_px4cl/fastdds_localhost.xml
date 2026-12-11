@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Real-link step 4 (go-step4-readiness 3.5; docs/x500/step4_procedure.md): Fast DDS restricted to this board.
-     Given to BOTH the uXRCE-DDS agent and the node by FASTRTPS_DEFAULT_PROFILES_FILE (the agent is a plain Fast DDS
-     application and does not read ROS_LOCALHOST_ONLY). Only the loopback interface is used, so no participant from the
-     PC (Jazzy: the Gid size mismatch with Humble) can join the vehicle's domain over the cable; shared memory stays on.
-     Proposed for the step-4 session; not yet run on the board (the agent's reading of this file is confirmed there by
-     its startup log and by the node seeing PX4's topics). -->
+     Restricts the NODE (with ROS_LOCALHOST_ONLY=1): only the loopback interface plus shared memory, so no participant
+     from the PC (Jazzy: the Gid size mismatch with Humble) can join the vehicle's domain over the cable.
+     It does NOT restrict the agent's participant (go-cube-ptcfg, 2026-12-11): PX4 creates that participant from its own
+     XML, which does not take this default profile (Cube Orange+ session, attempt 1: the agent on every interface, the
+     node received nothing). PX4's UXRCE_DDS_PTCFG = 1 (Localhost-only) restricts it, to UDP on 127.0.0.1 without shared
+     memory. The agent's start line keeps FASTRTPS_DEFAULT_PROFILES_FILE, as tested; it has no effect there.
+     Board facts: the agent links Fast DDS 2.14.7 (/usr/local/lib), the node Humble's 2.6.10. -->
 <profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
   <transport_descriptors>
     <transport_descriptor>

@@ -118,6 +118,22 @@ def test_a_mismatching_board_or_firmware_is_refused(tmp_path, fc, hw, sw):
         A.board_identity(fc, ulg(tmp_path / "x.ulg", hw, sw))
 
 
+# go-cube-orange-plus: the user's Cube is a Cube Orange+ (board ID 1063)
+def test_a_cube_orange_plus_is_verified_and_labelled(tmp_path):
+    b = A.board_identity("cube-orange-plus", ulg(tmp_path / "x.ulg", "CUBEPILOT_CUBEORANGEPLUS"))
+    assert b["verified"] and b["name"] == "CubePilot Cube Orange+"
+    lab = A.label({}, tmp_path, b)
+    assert "bench, props off, CubePilot Cube Orange+ under PX4 v1.17.0: a link rehearsal (not the X500's step 4)" in lab
+
+
+@pytest.mark.parametrize("fc,hw", [("cube-orange", "CUBEPILOT_CUBEORANGEPLUS"),    # an Orange+ log called an Orange
+                                   ("cube-orange-plus", "CUBEPILOT_CUBEORANGE"),    # and the reverse
+                                   ("6c", "CUBEPILOT_CUBEORANGEPLUS")])
+def test_the_cube_orange_and_orange_plus_are_not_confused(tmp_path, fc, hw):
+    with pytest.raises(SystemExit, match="REFUSED"):
+        A.board_identity(fc, ulg(tmp_path / "x.ulg", hw))
+
+
 def test_without_a_ulog_the_board_is_unverified(tmp_path):
     b = A.board_identity("cube-orange", None)
     assert not b["verified"] and "unverified" in b["note"] and "unverified" in A.label({}, tmp_path, b)

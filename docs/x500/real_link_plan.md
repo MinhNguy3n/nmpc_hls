@@ -406,6 +406,13 @@
     - random drops of 2 %: start-state position p99 0.10–0.20 mm, max 0.37 mm; no tick held;
     - random drops of 8 % and 14 %: position p99 0.18–0.35 mm, max 0.62 mm; but 5–14 ticks are held by the 30 ms
       odometry staleness limit, which moves the setpoints at those ticks by up to 2.3–6.0 mm.
+- **The agent's participant is restricted by PX4, not by the Fast DDS profile** (recorded 2026-12-11, go-cube-ptcfg).
+  - **Why:** PX4 creates the agent's participant from its own XML, which does not take `fastdds_localhost.xml`'s default
+    profile. The Cube Orange+ session's first smoke run stopped on it: the agent on every interface, 0 PX4 topics at the
+    node.
+  - **The setting:** `UXRCE_DDS_PTCFG = 1` (Localhost-only) on the flight controller, the 6C included; the profile and
+    `ROS_LOCALHOST_ONLY=1` restrict the node. Board facts: the agent links Fast DDS 2.14.7 (`/usr/local`), the node
+    Humble's 2.6.10.
 - **The supervisor with the real PX4 is not tested by step 4** (recorded 2026-12-10, go-step4-lab-session §2).
   - **Why:** step 4 runs the node in dry mode. It has no `vehicle_command` publisher, and its supervisor is logged, not
     enforced, so step 4 exercises neither the supervisor's hold or `NAV_LAND` nor PX4's response to them.

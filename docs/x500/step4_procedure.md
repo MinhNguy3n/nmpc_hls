@@ -34,6 +34,7 @@
 ## Before the session
 ### A. Once, on the board
 1. **The agent on the KV260:** `MicroXRCEAgent`, as used for the 2026-11-26/27 link tests. Check `command -v MicroXRCEAgent`.
+   - **Board facts (2026-12-11, go-cube-ptcfg):** `/usr/local/bin/MicroXRCEAgent` (v2.4), linked against its own Fast DDS **2.14.7** in `/usr/local/lib`; the node uses Humble's Fast DDS **2.6.10**.
 2. **The serial device:** the user `ubuntu` must be able to open the USB-UART adapter (`/dev/ttyUSB0`). Check with `groups` that `dialout` is listed. If not, one `sudo` step (once; it takes effect at the next login):
    ```
    sudo usermod -aG dialout ubuntu                                                       # (sudo)
@@ -85,9 +86,10 @@ This rehearsal proves on the board, before the lab:
    ```
    The agent checks it. The lab session starts only after that check passes (STOP C2).
 
-## The Cube Orange link rehearsal (go-cube-orange-rehearsal, 2026-12-11)
-**What it is:** a props-off rehearsal of this lab session, with a CubePilot Cube Orange in place of the 6C, which is not available yet.
-- **The label:** "bench, props off, CubePilot Cube Orange under PX4 v1.17.0: a link rehearsal".
+## The Cube Orange+ link rehearsal (go-cube-orange-rehearsal, go-cube-orange-plus, 2026-12-11)
+**What it is:** a props-off rehearsal of this lab session, with a CubePilot Cube Orange+ (board ID 1063) in place of the 6C, which is not available yet.
+- **Why the Orange+:** the user's Cube is an Orange+. G1's Cube Orange file (board ID 140) was refused by the bootloader at C1 (140 ≠ 1063), and nothing was written.
+- **The label:** "bench, props off, CubePilot Cube Orange+ under PX4 v1.17.0: a link rehearsal".
 - **Its figures:** used only as an expectation for the 6C. They are never the X500's step 4, never put in a paper as X500 results, and never pooled with the 6C's runs.
 - **Step 4's stop criterion:** reported for it as "rehearsal: not applicable to the X500". The 6C session later repeats the whole lab session as step 4 proper.
 - **The Cube is on the desk,** not on the X500: no frame, no motors, no ESCs.
@@ -99,10 +101,12 @@ This rehearsal proves on the board, before the lab:
 **How to run it:** the lab session below, with these differences (C1–C4 replace the 6C's steps 6–10; steps 11–17 apply as written, with "the 6C" read as "the Cube"):
 
 C1. **Firmware (R0).**
-- **What to flash:** the Cube currently runs PX4 v1.18.0. Flash the PX4 v1.17.0 build made on the PC from the pinned tree (the file and its sha256 are in STOP G1), in QGroundControl: Vehicle Setup → Firmware → Advanced settings → Custom firmware file.
+- **What to flash:** the Cube currently runs PX4 v1.18.0. Flash the PX4 v1.17.0 build made on the PC from the pinned tree (`make cubepilot_cubeorangeplus_default`), in QGroundControl: Vehicle Setup → Firmware → Advanced settings → Custom firmware file.
+  - **The file:** `~/nmpc_sim/px4/firmware/cubepilot_cubeorangeplus_px4_v1.17.0_d6f12ad.px4`, sha256 `531279d7f99d7dbeb4b6a74cf12a70d8b74e018a392bbee8c2e163241a4387bb` (checked with `sha256sum -c` on the `.sha256` beside it; board_id 1063 in its header).
+  - **Check the board ID first:** QGroundControl's log at C1 prints the bootloader's "Board ID"; it must match the file's (1063 here).
 - **Why v1.17.0 and not QGroundControl's release:** the node's messages were matched against v1.17.0, and a later release can change message definitions.
 - **Going from v1.18.0 down to v1.17.0:** reset the parameters to their defaults afterwards (Parameters → Tools → Reset all to firmware's defaults), so that no v1.18 parameter is carried over, then reboot.
-- **Confirm in the MAVLink console:** `ver all`. Note the output (R0). It must show the git hash `d6f12ad1c4f70ad3230afd7d86e971421e02fef4` (v1.17.0) and the hardware `CUBEPILOT_CUBEORANGE`. If not: stop.
+- **Confirm in the MAVLink console:** `ver all`. Note the output (R0). It must show the git hash `d6f12ad1c4f70ad3230afd7d86e971421e02fef4` (v1.17.0) and the hardware `CUBEPILOT_CUBEORANGEPLUS`. If not: stop.
 
 C2. **Safety, on the desk alone:**
 - No motors, so no props step.
@@ -133,13 +137,14 @@ C4. **The parameter setup, set (not only read) on this board, in QGroundControl:
    | `SER_TEL2_BAUD` | 921600 |
    | `UXRCE_DDS_DOM_ID` | 0 |
    | `UXRCE_DDS_SYNCT` | 1 |
+   | `UXRCE_DDS_PTCFG` | 1, Localhost-only (restricts the agent's participant to 127.0.0.1; reboot required; see "One ROS distro on the vehicle's side") |
    | `MAV_SYS_ID` | 2 (so the scripts' ID check stays as it is) |
    | `SDLOG_MODE` | 1 |
 
 4. **Then reboot** (Parameters → Tools → Reboot Vehicle) and wait until QGroundControl has reconnected.
 5. **Then steps 9 and 10 as written:** read every parameter of the table (R2), including the two read-only ones, and `logger status` (R3).
 
-**The analysis:** `analyze_step4.py … --fc cube-orange --ulog <the .ulg>`. The tool reads the ULog's `ver_hw` and `ver_sw`, and refuses if they are not `CUBEPILOT_CUBEORANGE` and the v1.17.0 hash. A Cube archive cannot be mistaken for a 6C one. For the 6C session later: `--fc 6c`.
+**The analysis:** `analyze_step4.py … --fc cube-orange-plus --ulog <the .ulg>`. The tool reads the ULog's `ver_hw` and `ver_sw`, and refuses if they are not `CUBEPILOT_CUBEORANGEPLUS` and the v1.17.0 hash. An Orange and an Orange+ log are not confused either way. A Cube archive cannot be mistaken for a 6C one. For the 6C session later: `--fc 6c`.
 
 ## The lab session
 ### Safety (procedure §0)
@@ -157,7 +162,7 @@ C4. **The parameter setup, set (not only read) on this board, in QGroundControl:
    Keep the KV260's Ethernet cable to the PC for SSH. ROS 2 stays on the board (the localhost-only setting).
 
 ### The parameters (QGroundControl, MAVLink Console; or the parameter list)
-9. **Read these out and note them** (R2), without changing anything except `SDLOG_MODE` (step 10):
+9. **Read these out and note them** (R2), without changing anything except `SDLOG_MODE` (step 10) and `UXRCE_DDS_PTCFG`:
 
    | Parameter | Expected | Why |
    |---|---|---|
@@ -166,6 +171,7 @@ C4. **The parameter setup, set (not only read) on this board, in QGroundControl:
    | `SER_TEL2_BAUD` | 921600 | The link rate §4 assumes |
    | `UXRCE_DDS_DOM_ID` | 0 | Must equal the `ROS_DOMAIN_ID` on the board (`step4_board.sh` uses 0; set `STEP4_DOMAIN` if not) |
    | `UXRCE_DDS_SYNCT` | 1 | The time sync: the analysis needs it, and the smoke run stops on 0 `timesync_status` messages |
+   | `UXRCE_DDS_PTCFG` | 1, Localhost-only (**set it** if not, then reboot: `reboot_required`) | PX4 creates the agent's DDS participant from its own XML; only this parameter restricts that participant to loopback, so the node (loopback only) can discover it. With 0 the smoke run stops (Cube session attempt 1, 2026-12-11) |
    | `SDLOG_MODE` | 1 (step 10) | Whether PX4 logs while disarmed |
    | `SDLOG_PROFILE` | the default bit set | `offboard_control_mode` (10 Hz), `trajectory_setpoint` (5 Hz) and `timesync_status` (1 Hz) are in the default profile |
    | `COM_OF_LOSS_T` | read only (SITL: 1.0 s) | Offboard-loss timeout: not used in this session (nothing enters Offboard), needed for the later flights (`real_link_plan.md` §7's open items) |
@@ -186,14 +192,17 @@ C4. **The parameter setup, set (not only read) on this board, in QGroundControl:
     sudo bash ~/x500_hil/serve_px4cl.sh overlay-px4cl-w8                                  # (sudo)
     #   optional for step 4: the server on loopback only (the node is on the same board; SSH over the cable is unaffected)
     #   sudo env BIND=127.0.0.1 bash ~/x500_hil/serve_px4cl.sh overlay-px4cl-w8           # (sudo; instead of the line above)
-    # terminal 2: the agent on TELEM2, restricted to this board (the same Fast DDS profile as the node)
+    # terminal 2: the agent on TELEM2. What restricts its participant to this board is UXRCE_DDS_PTCFG = 1 (step 9);
+    #   FASTRTPS_DEFAULT_PROFILES_FILE stays on the line as tested, but has no effect on PX4's participant
     source /opt/ros/humble/setup.bash
     FASTRTPS_DEFAULT_PROFILES_FILE=~/x500_hil/hilk/app/kria-pynq/board_px4cl/fastdds_localhost.xml \
       MicroXRCEAgent serial --dev /dev/ttyUSB0 -b 921600 2>&1 | tee /dev/shm/step4_agent_$(date +%H%M%S).log
     #   (the agent's console goes to /dev/shm, not to the SD card: a tee that blocks on the card would block the agent,
     #   the live link to the 6C; step4_board.sh copies it into each archive, and step 15 copies it at the end)
     #   wait until PX4 has connected: the agent prints "session established" and "participant created"; the MAVLink
-    #   console's `uxrce_dds_client status` shows it running and connected
+    #   console's `uxrce_dds_client status` shows it running and connected. (Its "Localhost only" line is printed only
+    #   for the UDP transport, not over serial: uxrce_dds_client.cpp:929-941 at d6f12ad. Over TELEM2 the evidence is
+    #   UXRCE_DDS_PTCFG = 1 in R2, read after the reboot, and the smoke run's agent-socket check.)
     # terminal 3: the smoke run, 60 s (no sudo)
     bash ~/x500_hil/hilk/app/kria-pynq/board_px4cl/step4_board.sh smoke
     # terminal 3, only after "SMOKE RUN PASSED": the three dry runs of 300 s (no sudo; about 16 min)
@@ -281,7 +290,7 @@ C4. **The parameter setup, set (not only read) on this board, in QGroundControl:
     python3 app/x500/analyze_step4.py <run1> <run2> <run3> --ulog-csv ~/nmpc_sim/logs/x500_sitl/step4/ulog_csv \
       --ulog ~/nmpc_sim/logs/x500_sitl/step4/<log>.ulg --fc 6c \
       --synct 1 --payload-tx <tx1>,<tx2>,<tx3> --payload-rx <rx1>,<rx2>,<rx3>
-    #   (the Cube rehearsal: --fc cube-orange; the tool refuses if the ULog's ver_hw / ver_sw disagree)
+    #   (the Cube rehearsal: --fc cube-orange-plus; the tool refuses if the ULog's ver_hw / ver_sw disagree)
     #   per run and pooled; one ULog for the session (each run uses the samples in its own window); a run whose
     #   up-link match is below 95 % is reported and left out of the pooled p99
     ```
@@ -289,7 +298,7 @@ C4. **The parameter setup, set (not only read) on this board, in QGroundControl:
 ## The read-outs to send back
 - **R0 (the Cube rehearsal only):** the `ver all` output after flashing (C1).
 - **R1:** session 0's archive `step4_rehearsal_*.tar.gz` (step 5), and its last lines.
-- **R2:** the parameter values of step 9.
+- **R2:** the parameter values of step 9, including `UXRCE_DDS_PTCFG`.
 - **R3:** whether `SDLOG_MODE` was changed and the 6C rebooted, and the `logger status` output (step 10).
 - **R4:** the smoke run's output (step 12).
 - **R5:** the six payload figures (tx and rx, per run; step 13).
@@ -355,7 +364,10 @@ C4. **The parameter setup, set (not only read) on this board, in QGroundControl:
 
 **Enforced in two layers:**
 - **The node:** `ROS_LOCALHOST_ONLY=1`, set by `step4_board.sh`.
-- **The agent** (a plain Fast DDS application, which does not read `ROS_LOCALHOST_ONLY`): the Fast DDS profile `fastdds_localhost.xml`, loopback interface and shared memory only. It is given to both the agent and the node through `FASTRTPS_DEFAULT_PROFILES_FILE`.
+- **The node:** also the Fast DDS profile `fastdds_localhost.xml` (UDP on the loopback interface plus shared memory), through `FASTRTPS_DEFAULT_PROFILES_FILE`.
+- **The agent's participant:** PX4's `UXRCE_DDS_PTCFG = 1` (Localhost-only). PX4 creates that participant itself, by sending the agent an XML definition (`uxr_buffer_create_participant_xml`, `src/modules/uxrce_dds_client/uxrce_dds_client.cpp:259-307` at d6f12ad); with `PTCFG = 1` the XML carries a UDPv4 transport whitelisted to 127.0.0.1 and no builtin transports (so no shared memory between the agent and the node).
+- **The profile does not reach the agent's participant:** a participant created from PX4's XML does not take the default profile. In the Cube session's first attempt (2026-12-11, `PTCFG = 0`, the profile given to the agent) the agent's sockets were on `0.0.0.0` and every interface, and the node received nothing. The profile stays on the agent's start line, as tested; it has no effect there.
+- **Why this was missed earlier:** the profile was validated with Humble demo nodes (and session 0's `bench_pub.py`), which create their participants from the default profile.
 
 **Why this one:**
 - a separate `ROS_DOMAIN_ID` alone would not stop a PC tool that happens to use the same ID;

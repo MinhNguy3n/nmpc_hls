@@ -112,8 +112,10 @@ step4_start_dry_node() {   # LOG CMD...
 
 # The agent's DDS sockets (go-step4-lab 2.3): MicroXRCEAgent v2.4.3 logs "participant created" but not its interfaces,
 # so the evidence is the UDP sockets the agent's process holds, read with `ss -uanp` (no sudo: the agent runs as this
-# user). With fastdds_localhost.xml they are bound to 127.0.0.1 (plus the discovery multicast group 239.255.0.1);
-# without it, to 0.0.0.0 and every interface (both seen on the PC with Humble's Fast DDS 2.6.10, 2026-12-10).
+# user). With PX4's UXRCE_DDS_PTCFG = 1 (Localhost-only) they are bound to 127.0.0.1 (plus the discovery multicast
+# group 239.255.0.1; Cube Orange+ session, 2026-12-11); with PTCFG = 0, to 0.0.0.0 and every interface, even with
+# fastdds_localhost.xml given to the agent: PX4 creates the agent's participant from its own XML, which does not take
+# that default profile (go-cube-ptcfg). The profile restricts the node only.
 # Prints one verdict line; returns 0 (PASS), 1 (FAIL: bound beyond loopback) or 2 (INFO: no socket readable).
 step4_agent_sockets() {   # [PGREP_PATTERN] (default: the agent)
   python3 - "${1:-[M]icroXRCEAgent|[m]icro-xrce-dds-agent}" <<'PY'

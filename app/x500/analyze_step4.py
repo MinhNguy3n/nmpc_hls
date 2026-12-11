@@ -15,8 +15,8 @@ Inputs:
                  timesync offset; 0 in SITL: no mapping)
   --payload-tx/--payload-rx B/s[,B/s...]   PX4's `uxrce_dds_client status` "Payload tx / rx" read by the user in the
                  middle of each run, in the order of the runs (tx = PX4 -> agent = down, rx = up): the measured bandwidth
-  --fc NAME      the flight controller: 6c (the X500's: step 4 proper), cube-orange (a link rehearsal; go-cube-orange-
-                 rehearsal 3.2), sitl. Printed in the label and every report.
+  --fc NAME      the flight controller: 6c (the X500's: step 4 proper), cube-orange or cube-orange-plus (a link
+                 rehearsal; go-cube-orange-rehearsal 3.2, go-cube-orange-plus), sitl. Printed in the label and every report.
   --ulog F.ulg   the session's ULog itself: its ver_hw and ver_sw are read and checked against --fc and the pinned PX4
                  v1.17.0 hash; the tool REFUSES (a "REFUSED: ..." line, exit 1) on a mismatch. Without it the board is printed "unverified".
   --out F        the pooled report (default: step4_eval_pooled.json beside the first run); each run gets
@@ -83,7 +83,9 @@ UP = "up: node send -> PX4 receive"
 # go-cube-orange-rehearsal 4.2: the board's identity from the ULog (logger.cpp: ver_hw = px4_board_name(), the build
 # target upper-cased with "-" -> "_"; ver_sw = the git hash of the build)
 FC = {"6c": ("PX4_FMU_V6C", "Pixhawk 6C"), "cube-orange": ("CUBEPILOT_CUBEORANGE", "CubePilot Cube Orange"),
+      "cube-orange-plus": ("CUBEPILOT_CUBEORANGEPLUS", "CubePilot Cube Orange+"),   # board ID 1063 (go-cube-orange-plus)
       "sitl": ("PX4_SITL", "PX4 SITL")}
+REHEARSAL_FC = {"cube-orange", "cube-orange-plus"}   # link rehearsals: an expectation for the 6C only, never step 4
 PX4_SW = "d6f12ad1c4f70ad3230afd7d86e971421e02fef4"   # v1.17.0, the local tree (~/nmpc_sim/px4/PX4-Autopilot)
 NOT_CORE = ("down: vehicle_status", "down: failsafe", "down: timesync_status")
 
@@ -386,8 +388,8 @@ def label(info: dict, run: Path, board: dict | None = None) -> str:
     kind = ("SITL dry run: a test of the tool" if "sim" in src else
             "session-0 rehearsal: bench_pub.py stands in for PX4 (a test of the tool, not a link measurement)"
             if (run / "bench_pub.json").exists() else
-            "bench, props off, CubePilot Cube Orange under PX4 v1.17.0: a link rehearsal (not the X500's step 4)"
-            if board["fc"] == "cube-orange" else "bench")
+            f"bench, props off, {board['name']} under PX4 v1.17.0: a link rehearsal (not the X500's step 4)"
+            if board["fc"] in REHEARSAL_FC else "bench")
     return (f"real-link step 4 (props-off bench) analysis; {kind}; board: {board['name']} "
             f"({'verified from the ULog' if board['verified'] else 'unverified'})")
 
@@ -486,7 +488,7 @@ def main(argv=None) -> int:
                               "bandwidth_within_section4": bw_ok, "pass": bool(all(filled.values()) and bw_ok)},
            "board_identity": board}
     if board["fc"] not in (None, "6c"):    # go-cube-orange-rehearsal 3.2: only the X500's 6C can meet step 4's stop criterion
-        res["stop_criterion"]["verdict"] = ("rehearsal: not applicable to the X500" if board["fc"] == "cube-orange"
+        res["stop_criterion"]["verdict"] = ("rehearsal: not applicable to the X500" if board["fc"] in REHEARSAL_FC
                                             else f"not the X500's controller ({board['name']}): not applicable")
     out = Path(a.out) if a.out else runs[0].parent / "step4_eval_pooled.json"
     out.write_text(json.dumps(res, indent=1, default=float))

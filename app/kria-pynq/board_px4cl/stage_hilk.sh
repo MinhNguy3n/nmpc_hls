@@ -10,7 +10,7 @@
 set -euo pipefail
 K=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 X=$(cd "$K/../x500" && pwd)
-HOST=${1:-ubuntu@10.42.0.29}
+HOST=${1:-ubuntu@10.42.0.48}
 FILES_X="sitl/arena_node.py sitl/px4_iface.py build_px4cl.py charged_delay.py hil_link.py link_stress.py planner.py
  planner_cl.py px4cl_model.py px4cl_fast.py references.py rigid_body.py state_bridge.py state_est.py supervisor.py
  params/px4cl_points/x500_est_h0.json params/px4cl_points/mockup_s5a.json params/board_solve_times_20261121T025444Z.csv
