@@ -291,3 +291,17 @@ def test_a_tick_in_phase_without_a_tick_fails_in_a_dry_run(tmp_path):
     s["nmpc"]["ticks_outside_phase"]["in_phase"] = 1
     p.write_text(json.dumps(s))
     assert verdicts(run, "run")[TICKX] == "FAIL"
+
+
+@pytest.mark.parametrize("mode", ["smoke", "run"])
+def test_fixed_hover_ticks_are_reported_not_gated_in_the_lab_modes(tmp_path, mode):
+    """go-step4-lab-session 3.1: indoors without mocap every tick may be a fixed-hover tick; no lab check fails on it."""
+    run = make(tmp_path)
+    d = np.load(run / "dry.npz")["a"]
+    d[:, 2], d[:, 3] = 1.0, 0.0
+    np.savez(run / "dry.npz", a=d)
+    v = verdicts(run, mode)
+    assert not fails(v), fails(v)
+    name = "fixed-hover ticks (no valid position; labelled in dry.npz, included in the gates, not gated)"
+    assert v[name] == "INFO"
+    assert "fixed-hover ticks while the bench odometry is valid" not in v

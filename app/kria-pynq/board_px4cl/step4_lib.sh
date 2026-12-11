@@ -239,6 +239,22 @@ PY
 }
 
 # Swap at a point of the run (go-session0-logging 3.2): /proc/swaps and the swap lines of /proc/meminfo.
+# The board and the agent around a run (go-step4-lab-session 5: the board's CPU and memory with the agent running; the
+# agent's process without root: it runs as this user). Writes OUT: uptime, clk_tck, the /proc/stat cpu line, loadavg,
+# MemAvailable, and for the newest MicroXRCEAgent process its pid, /proc/PID/stat after the comm field, and VmRSS.
+# Read-only; analyze_step4.py reads proc_before.txt and proc_after.txt.
+step4_proc_snapshot() {   # OUT
+  local pid
+  { echo "uptime $(cat /proc/uptime)"; echo "clk_tck $(getconf CLK_TCK)"; grep '^cpu ' /proc/stat;
+    echo "loadavg $(cat /proc/loadavg)"; echo "memavailable_kb $(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
+    pid=$(pgrep -n -f '[M]icroXRCEAgent|[m]icro-xrce-dds-agent')
+    if [ -n "$pid" ] && [ -r "/proc/$pid/stat" ]; then
+      echo "agent_pid $pid"
+      echo "agent_stat $(sed 's/^.*) //' "/proc/$pid/stat")"
+      echo "agent_rss_kb $(awk '/^VmRSS:/ {print $2}' "/proc/$pid/status")"
+    fi; } > "$1" 2>/dev/null
+}
+
 step4_swaps() {   # OUT LABEL
   { echo "== $2 $(date +%H:%M:%S)"; cat /proc/swaps; grep -E '^Swap(Total|Free|Cached):' /proc/meminfo; } >> "$1"
 }

@@ -25,7 +25,8 @@ Every mode (the same rules in the lab as in the rehearsal):
     counted); the stages log sane (unique, increasing tick numbers within the ticks; no NaN in its timing columns;
     tick start times in order).
 smoke and run (with the 6C): received > 0 on odometry, local position, vehicle_status, timesync_status and failsafe;
-  PX4 never armed and never in Offboard.
+  PX4 never armed and never in Offboard. The fixed-hover ticks (no valid position indoors without mocap) are reported
+  (INFO), never gated: the solve's cost does not depend on its input (cpp_node_plan.md 4.7).
 rehearsal (bench_pub.py stands in for PX4): every PX4-side subscription receives (also land detected); fixed-hover
   ticks 0 while the bench odometry is valid. (The replayed status is a recorded flight's: no armed/Offboard check.)
 Reported, not gated (INFO): the writer's step times; the chunks' high-water marks and margins; the console queue's
@@ -259,6 +260,11 @@ def check(run: Path, mode: str, node_exit: int, expect_sysid: int, charge_ms: fl
         bad = stt[(stt[:, 1] == NAV_OFFBOARD) | (stt[:, 2] == ARMED)] if stt.shape[1] >= 3 else stt[:0]
         add(stt.shape[1] >= 3 and len(stt) > 0 and len(bad) == 0, "PX4 never armed, never Offboard",
             f"status changes {stt[:, :3].round(2).tolist() if stt.shape[1] >= 3 else 'none'}")
+    if mode in ("smoke", "run"):                 # (go-step4-lab-session 3.1) indoors without mocap EKF2 has no position:
+        dry = load(run, "dry")                   # the node solves from the fixed hover state; reported, never gated
+        if dry.ndim == 2 and dry.shape[1] >= 3:
+            add(None, "fixed-hover ticks (no valid position; labelled in dry.npz, included in the gates, not gated)",
+                f"{int(dry[:, 2].sum())} of {len(dry)} ticks")
     if mode == "rehearsal":
         od, dry = load(run, "odom"), load(run, "dry")
         if len(od) > 1 and dry.shape[1] >= 3:

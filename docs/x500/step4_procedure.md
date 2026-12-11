@@ -10,7 +10,17 @@
 - the §2 table filled at p99;
 - the bandwidth within the §4 estimates.
 
-**Labels:** bench, props off. No flight claim. Prepared 2026-12-10 (go-step4-readiness, go-step4-lab); not yet run.
+**Labels:** bench, props off. No flight claim. Prepared 2026-12-10 (go-step4-readiness, go-step4-lab); the lab session not yet run.
+- **Session 0 passed 2026-12-10** (`step4_rehearsal_20261210_175509`, source stamp `087493decc2f`, committed in `c7cf38d`).
+- **Updated for the lab session** by go-step4-lab-session (2026-12-10): the stop list (step 14), the fixed-hover ticks, two read-only parameters, the board snapshots, and what this session does not test.
+
+**What this session does not test** (go-step4-lab-session §2):
+- **The supervisor and PX4's response to it.** In dry mode the node has no `vehicle_command` publisher, and its supervisor is logged, not enforced. So no hold, no `NAV_LAND` and no PX4 reaction to them is exercised here. That test (commands sent, PX4's reaction verified, props off) is an open item before the first flight with the NMPC (`real_link_plan.md` §7), with its own go.
+- **The abort in this session is physical and yours:**
+  - props off;
+  - the RC kill switch tested before the runs (step 7);
+  - nothing armed;
+  - power off the 6C if anything unexpected happens.
 
 **References** to your `measurement_procedure.md` (this document does not change it):
 - §0: safety;
@@ -29,7 +39,9 @@
    sudo usermod -aG dialout ubuntu                                                       # (sudo)
    ```
 
-### B. Session 0: the rehearsal on the board, without the Pixhawk (go-step4-lab 2.2; go-session0-fixes 3)
+### B. Session 0: the rehearsal on the board, without the Pixhawk (go-step4-lab 2.2; go-session0-fixes 3) — DONE
+**Passed 2026-12-10** (the fourth attempt): `step4_rehearsal_20261210_175509`, stamp `087493decc2f`, the same build as commit `c7cf38d`. The steps below are kept for a rerun; the lab session does not need one unless the node's sources change (`step4_board.sh` refuses a binary whose stamp differs).
+
 **Why:** the board's node must be rebuilt from the staged sources (`step4_board.sh` refuses a binary whose source stamp differs). The first session 0 (2026-12-10) found two defects, fixed since:
 - the solve server lost queued requests after a stall (Python 3.10 text-mode socket I/O);
 - an SD-card write stall blocked the node's callbacks.
@@ -63,13 +75,7 @@ This rehearsal proves on the board, before the lab:
    - `cpp_session_a.sh`, the stamp check, then `sync` and a 10 s wait;
    - **run A:** a 120 s dry run against `bench_pub.py` (a recorded flight replayed, `vehicle_status` with system ID 2, a synthetic `timesync_status`, all on this board only). The node's console and a 1 Hz I/O sampler are kept in `/dev/shm`;
    - **run B:** the same, with `dd` writing 1 GiB to `~/x500_hil` from 10 s into the run. It needs 3 GiB free on the card, and the file is deleted after the run;
-   - **the checks of each run:**
-     - complete, 0 commands, no solver-thread error, missed ticks ≤ 1 %;
-     - every topic received, ID 2, 50 Hz;
-     - no fixed-hover ticks;
-     - the gates over all ticks;
-     - no callback above 20 ms;
-     - the I/O maxima;
+   - **the checks of each run:** `step4_check.py --mode rehearsal`. These are the lab checks of step 14, plus two: every bench topic is received, and there are no fixed-hover ticks while the bench odometry is valid;
    - **run B's validity:** its dirty and writeback pages must peak at ≥ 10 × run A's and ≥ 100 MiB.
 
    Its last lines read "REHEARSAL PASSED", or say what failed or was invalid.
@@ -78,6 +84,62 @@ This rehearsal proves on the board, before the lab:
    scp ubuntu@10.42.0.29:'~/x500_hil/step4_rehearsal_*.tar.gz' ~/nmpc_sim/logs/x500_sitl/step4/
    ```
    The agent checks it. The lab session starts only after that check passes (STOP C2).
+
+## The Cube Orange link rehearsal (go-cube-orange-rehearsal, 2026-12-11)
+**What it is:** a props-off rehearsal of this lab session, with a CubePilot Cube Orange in place of the 6C, which is not available yet.
+- **The label:** "bench, props off, CubePilot Cube Orange under PX4 v1.17.0: a link rehearsal".
+- **Its figures:** used only as an expectation for the 6C. They are never the X500's step 4, never put in a paper as X500 results, and never pooled with the 6C's runs.
+- **Step 4's stop criterion:** reported for it as "rehearsal: not applicable to the X500". The 6C session later repeats the whole lab session as step 4 proper.
+- **The Cube is on the desk,** not on the X500: no frame, no motors, no ESCs.
+
+**What it does not test:**
+- everything in "What this session does not test" above;
+- the 6C's own link figures.
+
+**How to run it:** the lab session below, with these differences (C1–C4 replace the 6C's steps 6–10; steps 11–17 apply as written, with "the 6C" read as "the Cube"):
+
+C1. **Firmware (R0).**
+- **What to flash:** the Cube currently runs PX4 v1.18.0. Flash the PX4 v1.17.0 build made on the PC from the pinned tree (the file and its sha256 are in STOP G1), in QGroundControl: Vehicle Setup → Firmware → Advanced settings → Custom firmware file.
+- **Why v1.17.0 and not QGroundControl's release:** the node's messages were matched against v1.17.0, and a later release can change message definitions.
+- **Going from v1.18.0 down to v1.17.0:** reset the parameters to their defaults afterwards (Parameters → Tools → Reset all to firmware's defaults), so that no v1.18 parameter is carried over, then reboot.
+- **Confirm in the MAVLink console:** `ver all`. Note the output (R0). It must show the git hash `d6f12ad1c4f70ad3230afd7d86e971421e02fef4` (v1.17.0) and the hardware `CUBEPILOT_CUBEORANGE`. If not: stop.
+
+C2. **Safety, on the desk alone:**
+- No motors, so no props step.
+- If no RC receiver is connected, the kill-switch step (step 7) is replaced by: the abort is unplugging the Cube's power (USB or the power module).
+- Do not arm and do not change the flight mode, as for the 6C.
+
+C3. **Wiring:** TELEM2 on the Cube's carrier board to the USB-UART adapter on the KV260.
+
+   | Cube TELEM2 pin | Signal | Connect to the adapter |
+   |---|---|---|
+   | 1 | +5 V | **never connected** |
+   | 2 | TX (out) | the adapter's RX |
+   | 3 | RX (in) | the adapter's TX |
+   | 4 | CTS (in) | the adapter's RTS, if it has one |
+   | 5 | RTS (out) | the adapter's CTS, if it has one |
+   | 6 | GND | GND |
+
+   The signals are 3.3 V. The connector type depends on the carrier board. PX4 maps TELEM2 to `/dev/ttyS1` (USART3, with flow control) on this board.
+
+C4. **The parameter setup, set (not only read) on this board, in QGroundControl:**
+1. **The airframe:** a generic quadrotor X (Vehicle Setup → Airframe), then reboot.
+2. **The sensor calibrations:** accelerometer, gyroscope, magnetometer (Vehicle Setup → Sensors), so that EKF2 runs as on a vehicle.
+3. **The parameters:**
+
+   | Parameter | Set to |
+   |---|---|
+   | `UXRCE_DDS_CFG` | TELEM2 |
+   | `SER_TEL2_BAUD` | 921600 |
+   | `UXRCE_DDS_DOM_ID` | 0 |
+   | `UXRCE_DDS_SYNCT` | 1 |
+   | `MAV_SYS_ID` | 2 (so the scripts' ID check stays as it is) |
+   | `SDLOG_MODE` | 1 |
+
+4. **Then reboot** (Parameters → Tools → Reboot Vehicle) and wait until QGroundControl has reconnected.
+5. **Then steps 9 and 10 as written:** read every parameter of the table (R2), including the two read-only ones, and `logger status` (R3).
+
+**The analysis:** `analyze_step4.py … --fc cube-orange --ulog <the .ulg>`. The tool reads the ULog's `ver_hw` and `ver_sw`, and refuses if they are not `CUBEPILOT_CUBEORANGE` and the v1.17.0 hash. A Cube archive cannot be mistaken for a 6C one. For the 6C session later: `--fc 6c`.
 
 ## The lab session
 ### Safety (procedure §0)
@@ -106,6 +168,8 @@ This rehearsal proves on the board, before the lab:
    | `UXRCE_DDS_SYNCT` | 1 | The time sync: the analysis needs it, and the smoke run stops on 0 `timesync_status` messages |
    | `SDLOG_MODE` | 1 (step 10) | Whether PX4 logs while disarmed |
    | `SDLOG_PROFILE` | the default bit set | `offboard_control_mode` (10 Hz), `trajectory_setpoint` (5 Hz) and `timesync_status` (1 Hz) are in the default profile |
+   | `COM_OF_LOSS_T` | read only (SITL: 1.0 s) | Offboard-loss timeout: not used in this session (nothing enters Offboard), needed for the later flights (`real_link_plan.md` §7's open items) |
+   | `COM_OBL_RC_ACT` | read only (SITL: 0) | The action on Offboard loss: as above, recorded now for the later flights |
 
 10. **`SDLOG_MODE` (the plan: option (a)):**
     - **0 (the PX4 default, "when armed until disarm")** writes **no ULog** in a session that never arms, so the up-link cannot be measured.
@@ -144,10 +208,7 @@ This rehearsal proves on the board, before the lab:
 
     **The server's address:** `step4_board.sh` reads it from the socket the server listens on, so it follows the server's `BIND` (10.42.0.29 by default, 127.0.0.1 with the optional line). There is no address to keep in step with it. If nothing listens on port 5760, the refusal says so.
 
-12. **The smoke run (R4).** Every line is a verdict:
-    - received counts for odometry, local position, `vehicle_status`, `timesync_status` and failsafe flags;
-    - the vehicle's ID from `vehicle_status`, expected 2;
-    - `dds_decode_errors` 0; vehicle_commands 0; PX4 never armed, never Offboard;
+12. **The smoke run (R4):** 60 s, with the same checks as the runs (the list in step 14), plus one:
     - **the agent's UDP sockets:** the agent's log does not show its DDS interfaces (v2.4.3 prints "participant created" only), so the script reads the sockets the agent's process holds (`ss -uanp`, no sudo). PASS means loopback and the discovery multicast group only.
 
     **If it prints "STOPPED":** stop the session and send the output (R4) as it stands. No retries with changed settings. For example, 0 `timesync_status` means `UXRCE_DDS_SYNCT` isn't 1, or the export is missing.
@@ -159,13 +220,53 @@ This rehearsal proves on the board, before the lab:
     - each run's verdict lines, then "ALL 3 RUNS PASSED their checks";
     - or "STOPPED at once" after a failed check, with no further run. Then stop and send the output (R6).
 
-    It stops at once on:
-    - a node exit other than 0;
-    - a vehicle_command count other than 0;
-    - a DDS decode error;
-    - PX4 armed or in Offboard;
-    - a wrong vehicle ID;
-    - a PX4 topic received 0 times.
+    **It stops at once on any failed check** of `step4_check.py` (the same in `smoke` and `runs`; go-session0-logging 3.3, go-session0-tickcount 3):
+    - **the run:**
+      - a node exit other than 0;
+      - not completed as a dry run;
+      - a vehicle_command count other than 0;
+      - a DDS decode error;
+      - a wrong vehicle ID;
+      - a solver-thread error;
+    - **PX4 and the topics:**
+      - PX4 armed or in Offboard;
+      - odometry, local position, `vehicle_status`, `timesync_status` or failsafe flags received 0 times;
+    - **the ticks:**
+      - missed ticks above 1 %;
+      - the tick accounting: the `counts.csv` tick-timer count must equal the ticks plus the firings outside the dry phase, at most 1 before and 1 after;
+      - the server's rows not matching the requests sent;
+      - the stages log against the counters;
+    - **the timing gates:**
+      - ready p99 above 42 ms;
+      - late above 1 %;
+      - 3 or more consecutive late;
+      - d_node p99 above 12 ms;
+      - a callback above 20 ms;
+    - **the timers:**
+      - a stream-timer gap above 60 ms;
+      - a tick-timer gap above 100 ms;
+      - the stream rate outside 50 Hz ± 1 %;
+      - setpoints, offboard modes and stream rows not agreeing;
+    - **completeness:**
+      - log rows dropped;
+      - writer errors;
+      - dropped events or console lines;
+      - a raw log not whole;
+      - the stages log not sane;
+      - a required input missing or unreadable.
+
+    **A failed check in any run, run 1 included, ends the session. No retries, and no rerun with changed settings without a go.** Send the output as it stands (R6).
+
+    **Reported, never gated** (INFO lines):
+    - the fixed-hover ticks (see "Without a valid position" below);
+    - the writer's step times;
+    - the chunk margins;
+    - the console queue;
+    - memory and page faults;
+    - mid-run open files;
+    - the I/O maxima.
+
+    **Each run folder also holds `proc_before.txt` and `proc_after.txt`:** read-only snapshots of the board's CPU and memory and of the agent's process (CPU and RSS; it runs as `ubuntu`, so no root is needed). The analysis reports them.
 15. **Copy to the PC** (R7):
     ```
     scp ubuntu@10.42.0.29:'~/x500_hil/step4_runs/*.tar.gz' ~/nmpc_sim/logs/x500_sitl/step4/
@@ -177,11 +278,16 @@ This rehearsal proves on the board, before the lab:
     ```
     docker run --rm -v ~/nmpc_sim/logs/x500_sitl/step4:/d nmpc-jazzy-px4:2026-11 \
       ulog2csv -m offboard_control_mode,trajectory_setpoint,timesync_status -o /d/ulog_csv /d/<log>.ulg
-    python3 app/x500/analyze_step4.py <run folder> --ulog-csv ~/nmpc_sim/logs/x500_sitl/step4/ulog_csv \
-      --synct 1 --payload-tx <B/s> --payload-rx <B/s>
+    python3 app/x500/analyze_step4.py <run1> <run2> <run3> --ulog-csv ~/nmpc_sim/logs/x500_sitl/step4/ulog_csv \
+      --ulog ~/nmpc_sim/logs/x500_sitl/step4/<log>.ulg --fc 6c \
+      --synct 1 --payload-tx <tx1>,<tx2>,<tx3> --payload-rx <rx1>,<rx2>,<rx3>
+    #   (the Cube rehearsal: --fc cube-orange; the tool refuses if the ULog's ver_hw / ver_sw disagree)
+    #   per run and pooled; one ULog for the session (each run uses the samples in its own window); a run whose
+    #   up-link match is below 95 % is reported and left out of the pooled p99
     ```
 
 ## The read-outs to send back
+- **R0 (the Cube rehearsal only):** the `ver all` output after flashing (C1).
 - **R1:** session 0's archive `step4_rehearsal_*.tar.gz` (step 5), and its last lines.
 - **R2:** the parameter values of step 9.
 - **R3:** whether `SDLOG_MODE` was changed and the 6C rebooted, and the `logger status` output (step 10).
@@ -217,9 +323,27 @@ This rehearsal proves on the board, before the lab:
 - **The cost:** it needs the command publisher, which dry mode excludes by design.
 
 ## Without a valid position (indoors, no mocap)
-**What happens:** EKF2 has no horizontal position, so the odometry is invalid and the node builds each request from a fixed hover state at the reference start. Those ticks are labelled in the dry log (`dry.npz`, column 2).
+**Two possible states, and which one occurs is seen in the session:**
+- **The odometry is invalid** (a non-finite field, an unsupported frame, or stale): the node builds each request from a fixed hover state at the reference start. Those ticks are labelled in the dry log (`dry.npz`, column 2).
+- **The odometry is finite but meaningless.** This is the likely case. In PX4 v1.17.0, EKF2 publishes `vehicle_odometry` with the filter's own position after every filter update, with no validity gate (`src/modules/ekf2/EKF2.cpp:1680-1688`, checked 2026-12-11; the earlier text here assumed otherwise). Without horizontal aiding, that position is a stationary value near the EKF origin. The node then takes the state as valid and solves from it; those ticks are not fixed-hover ticks.
 
-**Why the timing stays valid:**
+**What to expect in the lab runs** (either case):
+- any number of fixed-hover ticks, from none to all;
+- the supervisor's dry-mode event, logged once, and nothing further per tick: "stale: invalid bridge state" in the first case, a geofence or stale reason in the second;
+- `step4_check.py` prints their count as an INFO line in `smoke` and `runs`, and no lab-mode check gates them;
+- the check "no fixed-hover ticks while the bench odometry is valid" is rehearsal-only (the bench replays a valid flight);
+- the timing gates include these ticks (below).
+
+**Shown on the PC** (go-step4-lab-session §3.1): a 300 s dry run with no PX4 input at all, against a fake solve server.
+- **The ticks:** 6000 of 6000 were fixed-hover ticks.
+- **The events:** 5 in total, none dropped.
+- **Passed:** every timing gate, the tick accounting, the timer and completeness checks.
+- **Failed, and only these:**
+  - the checks that need PX4's topics (received counts, vehicle ID, armed/Offboard);
+  - the records only the board produces (the server's CSV, the DDS decode count).
+- **A limit:** the fake server answers at once, so this run's timing says nothing about the PL chain. That was measured in session 0.
+
+**Why the timing stays valid in both cases:**
 - the PL solve runs a fixed number of iterations whatever its input (`hls_pso.cpp`: no early exit);
 - on the PC, the C model's median solve time differs by at most 0.05 ms between real states, this fixed hover state and extreme states; the board's PL run time over 16 000 HIL-K solves spans 18.55 to 18.82 ms (p1 to p99). See `sitl/solve_time_input.py` and `cpp_node_plan.md` §4.7;
 - the measured server compute and PL times are what the chain needs.

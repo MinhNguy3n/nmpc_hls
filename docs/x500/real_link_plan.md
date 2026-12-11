@@ -406,6 +406,11 @@
     - random drops of 2 %: start-state position p99 0.10–0.20 mm, max 0.37 mm; no tick held;
     - random drops of 8 % and 14 %: position p99 0.18–0.35 mm, max 0.62 mm; but 5–14 ticks are held by the 30 ms
       odometry staleness limit, which moves the setpoints at those ticks by up to 2.3–6.0 mm.
+- **The supervisor with the real PX4 is not tested by step 4** (recorded 2026-12-10, go-step4-lab-session §2).
+  - **Why:** step 4 runs the node in dry mode. It has no `vehicle_command` publisher, and its supervisor is logged, not
+    enforced, so step 4 exercises neither the supervisor's hold or `NAV_LAND` nor PX4's response to them.
+  - **Open before the first flight with the NMPC (step 13):** the supervisor test with the real PX4, props off: the
+    commands sent, and PX4's reaction verified. It needs its own go.
 
 **Labels throughout:**
 - Steps 1–12 are SIL, HIL in SITL, bench or lab identification.

@@ -143,3 +143,29 @@ def test_the_agent_socket_check(tmp_path, host, rc):
         p.kill()
     r = sh("step4_agent_sockets 'no_such_agent_process_x'")
     assert r.returncode == 2 and "INFO" in r.stdout
+
+
+def test_the_proc_snapshot_reads_the_board_and_an_agent_process(tmp_path):
+    """go-step4-lab-session 5: a fake agent named MicroXRCEAgent (a copy of sleep); the snapshot parses in
+    analyze_step4.proc_snapshots."""
+    fake = tmp_path / "MicroXRCEAgent"
+    fake.write_bytes(Path("/bin/sleep").read_bytes())
+    fake.chmod(0o755)
+    p = subprocess.Popen([str(fake), "30"])
+    try:
+        run = tmp_path / "run"
+        run.mkdir()
+        assert sh(f"step4_proc_snapshot '{run}/proc_before.txt'").returncode == 0
+        t0 = time.time()
+        while time.time() - t0 < 0.3:
+            pass
+        assert sh(f"step4_proc_snapshot '{run}/proc_after.txt'").returncode == 0
+        txt = (run / "proc_after.txt").read_text()
+        assert f"agent_pid {p.pid}" in txt and "agent_rss_kb " in txt and txt.startswith("uptime ")
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "x500"))
+        import analyze_step4 as A
+        r = A.proc_snapshots(run)
+        assert 0 <= r["board_cpu_busy_pct"] <= 100 and r["agent_cpu_pct_of_one_core"] >= 0 and "agent_rss_kb" in r, r
+    finally:
+        p.kill()

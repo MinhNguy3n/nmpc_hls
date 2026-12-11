@@ -67,6 +67,7 @@ for i in $(seq 1 "$RUNS"); do
   step4_sync 2                                  # (go-session0-fixes 2.4) dirty pages out before each run
   step4_io_start "$SHM/run$i.io.csv"
   step4_swaps "$D/swaps.txt" "before"
+  step4_proc_snapshot "$D/proc_before.txt"     # (go-step4-lab-session 5) the board's CPU, the agent's CPU and RSS
   RM=(); [ -n "$MODEL" ] && RM=(--remote-model "$MODEL")
   # the node's console in /dev/shm during the run (copied into the run folder after it): no SD write on its paths
   step4_start_dry_node "$SHM/run$i.arena.log" "$BIN" --points-dir "$A/params/px4cl_points" --mode px4cl --ref R1 \
@@ -77,6 +78,7 @@ for i in $(seq 1 "$RUNS"); do
   step4_fd_snapshot "$STEP4_NODE_PID" "$((SECS / 2))" "$D/fd_midrun.txt" "$D/raw"
   wait "$STEP4_NODE_PID"; RC=$?
   step4_io_stop
+  step4_proc_snapshot "$D/proc_after.txt"
   step4_swaps "$D/swaps.txt" "after"
   cp "$SHM/run$i.arena.log" "$D/arena.log"; cp "$SHM/run$i.io.csv" "$D/io.csv"
   step4_copy_server_csv "$D"
