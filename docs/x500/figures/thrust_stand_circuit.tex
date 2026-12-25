@@ -1,0 +1,159 @@
+% Thrust stand: wiring of one X500 propulsion unit on the bench (firmware thrust_stand.ino v3.4).
+% Ground wiring, drawn as wires (one power ground, one logic ground, one link): thrust_stand_grounding.tex
+%
+%   pdflatex thrust_stand_circuit.tex        -> thrust_stand_circuit.pdf (lab version, vector, fonts embedded)
+%   pdflatex -jobname=thrust_stand_circuit_paper "\def\paperversion{}\input{thrust_stand_circuit}"
+%                                            -> thrust_stand_circuit_paper.pdf (paper version)
+%
+% Reuse in a paper (IEEE/ACM, Times):
+%   \includegraphics[width=\textwidth]{thrust_stand_circuit.pdf}
+% or, to typeset it with the paper's own fonts:
+%   \usepackage{standalone} \usepackage[siunitx]{circuitikz} ... \includestandalone[width=\textwidth]{thrust_stand_circuit}
+%
+% \labnotestrue  : lab version (wire colours, limits, firmware details)
+% \labnotesfalse : paper version (components and signals only)
+\documentclass[border=2pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{newtxtext,newtxmath}
+\usepackage[siunitx, american, RPvoltages]{circuitikz}
+\usetikzlibrary{arrows.meta, positioning, calc, fit, backgrounds}
+
+\newif\iflabnotes
+\labnotestrue
+\ifdefined\paperversion \labnotesfalse \fi   % pdflatex -jobname=thrust_stand_circuit_paper "\def\paperversion{}\input{thrust_stand_circuit}"
+
+\begin{document}
+\begin{circuitikz}[
+    font=\footnotesize,
+    power/.style={line width=1.4pt},
+    sig/.style={line width=0.5pt},
+    mech/.style={densely dashed, line width=0.6pt},
+    block/.style={draw, line width=0.8pt, fill=gray!8, align=center, inner sep=3pt},
+    pin/.style={font=\scriptsize, inner sep=1pt},
+    every node/.append style={align=center},
+  ]
+  \ctikzset{bipoles/thickness=1.4}
+
+  % ------------------------------------------------------------------ power path (high side)
+  % battery: + at the top
+  \draw[power] (0,7.2) to[battery1, invert, l^={4S LiPo\\ or bench supply\\ \SIrange{14.8}{16.8}{\volt}}] (0,9.0);
+  \draw[power] (0,7.2) -- (0,6.9);
+  \draw[sig] (0,6.9) node[ground]{};
+  \node[pin, anchor=west] at (0.15,9.25) {$+$};
+
+  % INA228 breakout (dashed outline): on-board shunt in the + lead, Kelvin sense to the chip
+  \draw[power] (0,9.0) -- (3.2,9.0)
+        to[R, l^={$R_\mathrm{sh}$ \SI{15}{\milli\ohm}}, *-*] (4.8,9.0) -- (6.2,9.0);
+  \node[block, minimum width=2.4cm, minimum height=1.1cm] (ina) at (4.0,7.35) {};
+  \node at (4.0,7.33) {INA228};
+  \draw[sig] (3.2,9.0) -- (3.2,7.9);
+  \draw[sig] (4.8,9.0) -- (4.8,7.9);
+  \node[pin, font=\tiny, anchor=north] at (3.2,7.88) {IN+};
+  \node[pin, font=\tiny, anchor=north] at (4.8,7.88) {IN$-$};
+  \node[pin, font=\tiny, anchor=east] at (5.18,7.35) {VBUS};
+  \node[draw, densely dashed, line width=0.5pt, fit={(2.75,5.95) (5.25,9.65)}, inner sep=0pt,
+        label={[font=\footnotesize, anchor=south west]north west:Adafruit INA228 breakout}] (inabrd) {};
+  \node[pin, anchor=south east] at (2.75,9.0) {VIN+};
+  \node[pin, anchor=south west] at (5.25,9.0) {VIN$-$};
+  \iflabnotes
+    % solder jumper SJ1 (VIN+ to VBUS): left open, so VBUS senses the ESC input instead
+    \draw[sig] (3.2,8.4) node[circ]{} -- (3.45,8.4) node[ocirc]{};
+    \node[ocirc] at (3.7,8.4) {};
+    \draw[sig, densely dotted, -{Latex[length=3pt]}] (2.2,8.1) node[pin, anchor=east, font=\tiny, align=right]{SJ1 open\\ (as shipped)} -- (3.5,8.33);
+  \fi
+
+  % Fluke 175 in series (10 A jack -> COM)
+  \draw[power] (6.2,9.0) to[ammeter, l^={Fluke 175}, a_={\iflabnotes 10\,A jack\,$\to$\,COM\else DMM\fi}] (8.4,9.0) -- (9.0,9.0);
+
+  % ESC
+  \node[block, minimum width=2.4cm, minimum height=3.0cm, anchor=north west] (esc) at (9.0,9.6)
+       {CHAOS 20A\\ ESC\\ \scriptsize BLHeli\_S};
+  \node[pin, anchor=west] at (9.0,9.0) {V+};
+  \node[pin, anchor=west] at (9.0,7.0) {V$-$};
+  \draw[power] (9.0,7.0) -- (8.85,7.0) -- (8.85,6.75);
+  \draw[sig] (8.85,6.75) node[ground]{};
+
+  % ESC-input voltage: sense wire from VBUS to the ESC's V+, 1 kOhm at the ESC end
+  \draw[sig] (5.2,7.35) -- (7.1,7.35) to[R, l^={\SI{1}{\kilo\ohm}}] (8.25,7.35) -- (8.55,7.35) -- (8.55,9.0) node[circ]{};
+  \node[pin, font=\tiny, anchor=north west] at (5.4,7.3) {\iflabnotes VBUS sense (no current)\else ESC-input voltage sense\fi};
+
+  % motor, three phases
+  \node[draw, circle, line width=0.9pt, minimum size=1.2cm, fill=gray!8] (mot) at (13.6,8.4) {M\\[-2pt]\scriptsize 3\,$\sim$};
+  \draw[power] (11.4,9.0) -- (12.4,9.0) -- (mot.north west);
+  \draw[power] (11.4,8.4) -- (mot.west);
+  \draw[power] (11.4,7.8) -- (12.4,7.8) -- (mot.south west);
+  \node[font=\footnotesize, anchor=south] at (mot.north) {2216 \SI{920}{KV}\\ 1045 prop};
+
+  % ------------------------------------------------------------------ Arduino Uno
+  \node[block, minimum width=9.4cm, minimum height=2.6cm, anchor=south west] (uno) at (2.4,1.0) {};
+  \node[font=\small\bfseries] at (7.1,2.1) {Arduino Uno};
+  \node[font=\scriptsize] at (7.1,1.65) {ATmega328P, \SI{16}{\mega\hertz}\iflabnotes, firmware v3.4\fi};
+
+  % INA228 <-> Uno (I2C + supply), straight down
+  \foreach \x/\a/\b in {3.2/VIN/5V, 3.733/GND/GND, 4.267/SCL/A5, 4.8/SDA/A4} {
+    \draw[sig] (\x,6.8) -- (\x,3.6);
+    \node[pin, font=\tiny, anchor=south] at (\x,6.82) {\a};
+    \node[pin, font=\tiny, anchor=north] at (\x,3.57) {\b};
+  }
+  \iflabnotes
+    \node[pin, anchor=west, font=\tiny] at (4.9,5.2) {I\textsuperscript{2}C \SI{100}{\kilo\hertz}};
+  \fi
+
+  % ESC signal <-> Uno
+  \draw[sig] (9.6,6.6) -- (9.6,3.6);
+  \draw[sig] (10.6,6.6) -- (10.6,3.6);
+  \node[pin, font=\tiny, anchor=south] at (9.6,6.62) {SIG};
+  \node[pin, font=\tiny, anchor=south] at (10.6,6.62) {GND};
+  \node[pin, font=\tiny, anchor=north] at (9.6,3.57) {D9};
+  \node[pin, font=\tiny, anchor=north] at (10.6,3.57) {GND};
+  \node[pin, anchor=west, align=left] at (9.65,5.0) {PWM \SI{400}{\hertz}\\ \SIrange{1000}{2000}{\micro\second}};
+
+  % kill button D2 -> GND
+  \draw[sig] (2.4,2.3) -- (1.6,2.3) to[push button, l_={kill}] (1.6,1.0);
+  \draw[sig] (1.6,1.0) node[ground]{};
+  \node[pin, font=\tiny, anchor=west] at (2.45,2.3) {D2};
+
+  % PC over USB
+  \node[block, minimum width=3.4cm, anchor=north] (pc) at (7.1,-0.1) {PC\iflabnotes: \texttt{stand\_log.py}\fi};
+  \draw[sig, {Latex[length=4pt]}-{Latex[length=4pt]}] (7.1,1.0) -- (pc.north)
+       node[midway, right, pin]{USB serial \SI{500}{kBd}};
+
+  % ------------------------------------------------------------------ sensors
+  % IR rpm sensor
+  \node[block, anchor=north] (ir) at (13.6,6.5) {IR reflective\\ rpm sensor\\ \scriptsize LM393};
+  \draw[mech, -{Latex[length=4pt]}] (ir.north) -- (mot.south) node[midway, right, pin]{1 mark/rev};
+  \draw[sig] (ir.south) -- (13.6,3.0) -- (11.8,3.0);
+  \node[pin, font=\tiny, anchor=east] at (11.75,3.0) {D3};
+
+  % load cell + HX711
+  \node[block, anchor=west, minimum height=1.2cm, minimum width=2.4cm] (cell) at (15.6,8.4) {YZC-131\\ load cell\\ \scriptsize \SI{20}{\kilo\gram}};
+  \draw[mech] (mot.east) -- (cell.west) node[midway, above, pin]{mount};
+  \node[block, anchor=north, minimum width=2.4cm] (hx) at (cell.south |- 0,5.9) {HX711\\ \scriptsize 24-bit ADC};
+  \foreach \dx/\n/\c in {-0.9/E+/red, -0.3/E$-$/black, 0.3/A+/green, 0.9/A$-$/white} {
+    \draw[sig] ($(cell.south)+(\dx,0)$) -- ($(hx.north)+(\dx,0)$);
+    \node[pin, font=\tiny, fill=white, inner sep=0.5pt] at ($(hx.north)!0.5!(cell.south)+(\dx,\iflabnotes 0.25\else 0\fi)$) {\n};
+    \iflabnotes\node[pin, font=\tiny, fill=white, inner sep=0.5pt] at ($(hx.north)!0.5!(cell.south)+(\dx,-0.25)$) {\c};\fi
+  }
+  \draw[sig] ($(hx.south)+(-0.3,0)$) |- (11.8,2.2);
+  \draw[sig] ($(hx.south)+(0.3,0)$) |- (11.8,1.5);
+  \node[pin, font=\tiny, anchor=east] at (11.75,2.2) {D4};
+  \node[pin, font=\tiny, anchor=east] at (11.75,1.5) {D5};
+  \node[pin, anchor=south] at (14.3,2.2) {DOUT};
+  \node[pin, anchor=south] at (14.3,1.5) {SCK};
+
+  % ------------------------------------------------------------------ legend
+  \iflabnotes
+  \begin{scope}[shift={(15.0,-0.4)}]
+    \draw[power] (0,0.6) -- (0.7,0.6) node[right, pin]{battery current (to \SI{17}{\ampere}, spec)};
+    \draw[sig]   (0,0.2) -- (0.7,0.2) node[right, pin]{signal};
+    \draw[mech]  (0,-0.2) -- (0.7,-0.2) node[right, pin]{mechanical / optical};
+  \end{scope}
+  \node[pin, anchor=north west, align=left, font=\tiny, text width=5.6cm] at (-0.6,-0.1)
+    {Sensors (HX711, rpm, INA228) powered from the Uno's \SI{5}{\volt}.
+     ESC signal ground = battery $-$ (one common ground); VBUS reads the ESC input against it.
+     Set-up A, to \SI{1800}{\micro\second} (about \SI{8}{\ampere}): as drawn; shunt and terminal \SI{10}{\ampere} max.
+     Set-up B, above \SI{1800}{\micro\second}: INA228 out of the current path, Fluke alone in series
+     (\SI{20}{\ampere} for $\le$\SI{30}{\second}, then \SI{10}{\minute} off); VBUS sense stays on the ESC V+.};
+  \fi
+\end{circuitikz}
+\end{document}
