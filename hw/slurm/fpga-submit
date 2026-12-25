@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Submit Vivado batch builds from this PC to the Slurm station.
+# Run inside the project folder (the folder that holds your Tcl script).
+#   fpga-submit submit [sbatch options] [-- script.tcl [tcl args...]]
+#   fpga-submit status                 your jobs and free license seats
+#   fpga-submit log [jobid]            follow the job output (default: last job)
+#   fpga-submit fetch [path...]        copy out/, logs and job output back (or given paths)
+#   fpga-submit cancel [jobid]
+#   fpga-submit ssh                    shell in the remote project folder
+# Examples:
+#   fpga-submit submit                               # build.tcl, 4 CPUs, 12 GB
+#   fpga-submit submit -c 12 --mem=60G -- build.tcl
+# Settings (environment): FPGA_HOST (default fpga-server), FPGA_REMOTE_BASE (default fpga),
+# FPGA_PROJECT (default: name of this folder). Extra rsync excludes: a .fpgaignore file.
+set -euo pipefail
+HOST=${FPGA_HOST:-fpga-server}
+BASE=${FPGA_REMOTE_BASE:-fpga}
+PROJ=${FPGA_PROJECT:-$(basename "$PWD")}
+RDIR=$BASE/$PROJ
+JOBSCRIPT=/opt/fpga-slurm/vivado_job.sbatch
+LAST=.fpga-last-job
+# One shared connection, so a password login is asked only once per 10 minutes.
+SSHOPT=(-o ControlMaster=auto -o "ControlPath=$HOME/.ssh/cm-%r@%h:%p" -o ControlPersist=10m)
+rsh() { ssh "${SSHOPT[@]}" "$HOST" "$@"; }
+q() { printf '%q ' "$@"; }
+jobid() { [[ -n ${1:-} ]] && echo "$1" || { [[ -f $LAST ]] && cat "$LAST" || { echo "no job id given and no $LAST" >&2; exit 1; }; }; }
+
+cmd=${1:-help}; shift || true
+case $cmd in
+submit)
+  sb=(); tcl=()
+  while [[ $# -gt 0 ]]; do
+    if [[ $1 == -- ]]; then shift; tcl=("$@"); break; fi
+    sb+=("$1"); shift
+  done
+  [[ ${#tcl[@]} -gt 0 ]] || tcl=(build.tcl)
+  [[ -f ${tcl[0]} ]] || { echo "${tcl[0]} not found in $PWD" >&2; exit 1; }
+  ex=(--exclude .git --exclude out/ --exclude .Xil/ --exclude '*.log' --exclude '*.jou'
+      --exclude '*.str' --exclude 'slurm-*.out' --exclude "$LAST")
+  [[ -f .fpgaignore ]] && ex+=(--exclude-from .fpgaignore)
+  rsh "mkdir -p $(q "$RDIR")"
+  rsync -az --delete "${ex[@]}" -e "ssh $(q "${SSHOPT[@]}")" ./ "$HOST:$RDIR/"
+  id=$(rsh "cd $(q "$RDIR") && sbatch --parsable $(q "${sb[@]}") $JOBSCRIPT $(q "${tcl[@]}")")
+  id=${id%%;*}; echo "$id" > "$LAST"
+  echo "submitted job $id  ($HOST:~/$RDIR)"
+  ;;
+status)
+  rsh "squeue -u \$USER -o '%.8i %.12j %.9T %.10M %.5C %.7m %R'; echo; scontrol show lic vivado | tr ' ' '\n' | grep -E 'Total|Used|Free|Reserved'"
+  ;;
+log)
+  id=$(jobid "${1:-}")
+  rsh -t "cd $(q "$RDIR") && tail -n +1 -F slurm-*-$id.out"
+  ;;
+fetch)
+  paths=("$@"); [[ ${#paths[@]} -gt 0 ]] || paths=(out 'slurm-*.out' 'vivado_*.log')
+  for p in "${paths[@]}"; do
+    rsync -az -e "ssh $(q "${SSHOPT[@]}")" "$HOST:$RDIR/$p" ./ 2>/dev/null || echo "nothing at $p"
+  done
+  ;;
+cancel)
+  id=$(jobid "${1:-}"); rsh "scancel $id" && echo "cancelled $id"
+  ;;
+ssh)
+  rsh -t "cd $(q "$RDIR") 2>/dev/null; exec \$SHELL -l"
+  ;;
+*) sed -n '2,16p' "$0";;
+esac
