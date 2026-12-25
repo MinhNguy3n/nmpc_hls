@@ -1,0 +1,3 @@
+[submodule "docs/thrust_stand/Adafruit-INA228-PCB"]
+	path = docs/thrust_stand/Adafruit-INA228-PCB
+	url = https://github.com/adafruit/Adafruit-INA228-PCB.git
