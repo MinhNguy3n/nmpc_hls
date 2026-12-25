@@ -54,3 +54,7 @@ app/kria-pynq/validation_logs/
 
 # Paper sources stay local (double-blind review)
 paper/
+
+# X500 lab data and the KV260 link scripts stay local
+data/x500/
+app/x500/kv260/
