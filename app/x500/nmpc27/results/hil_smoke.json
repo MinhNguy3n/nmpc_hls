@@ -1,0 +1,138 @@
+{
+ "run": "/home/minh/nmpc_sim/logs/x500_sitl/nmpc27hil_sqpB_R1_seed6_20261226_204228",
+ "attempt": 1,
+ "h1_timing": {
+  "n": 800,
+  "median": 19.013752995613263,
+  "p99": 28.033370947634605,
+  "max": 34.624180000480735,
+  "late_42": 0,
+  "late_46_context": 0,
+  "margin_p99_to_42_ms": 13.966629052365395,
+  "margin_max_to_42_ms": 7.3758199995192655,
+  "margin_max_to_46_ms_context": 11.375819999519265,
+  "pass": true
+ },
+ "node_late_total": 0,
+ "requests": 800,
+ "accepted": 800,
+ "nlp_status_other": 0,
+ "qp_status_nonzero": 0,
+ "split_ms": {
+  "n": 800,
+  "wait": {
+   "n": 800,
+   "median": 0.8041800028877333,
+   "p99": 1.038970053923549,
+   "max": 1.2579769972944632
+  },
+  "total": {
+   "n": 800,
+   "median": 17.054600498199463,
+   "p99": 25.887865434799192,
+   "max": 32.59763999938965
+  },
+  "other": {
+   "n": 800,
+   "median": 0.298328001091722,
+   "p99": 0.37057759107360966,
+   "max": 0.4536450007744133
+  },
+  "diag": {
+   "n": 800,
+   "median": 0.8807159996032715,
+   "p99": 1.2305757097625734,
+   "max": 1.3878690032958985
+  },
+  "result_ready": {
+   "n": 800,
+   "median": 19.013752995613263,
+   "p99": 28.033370947634605,
+   "max": 34.62418000048073
+  },
+  "prep": {
+   "n": 800,
+   "median": 1.602896499633789,
+   "p99": 1.8239001294708252,
+   "max": 2.2129400024414063
+  },
+  "fb": {
+   "n": 800,
+   "median": 15.42732200241089,
+   "p99": 24.28057061958313,
+   "max": 30.99528399658203
+  },
+  "first_tick0_mono": 34880.327888641
+ },
+ "board_replay_total_plus_diag_ms_reference": {
+  "n": 11543,
+  "median": 15.288883,
+  "p99": 26.63255698,
+  "max": 34.59827,
+  "over_42ms": 0
+ },
+ "scheduling": {
+  "node_cpus_at_start": "0-2",
+  "governor_before": [
+   "performance"
+  ],
+  "cur_khz_before": [
+   "1333333"
+  ],
+  "min_max_khz_before": [
+   [
+    "333333",
+    "1333333"
+   ]
+  ],
+  "sched_rt_before": [
+   "950000",
+   "1000000"
+  ],
+  "governor_after": [
+   "performance"
+  ],
+  "cur_khz_after": [
+   "1333333"
+  ],
+  "min_max_khz_after": [
+   [
+    "333333",
+    "1333333"
+   ]
+  ],
+  "sched_rt_after": [
+   "950000",
+   "1000000"
+  ],
+  "governor_performance": true,
+  "solver_final": [
+   {
+    "tid": 38064,
+    "policy": "SCHED_FIFO",
+    "rt_priority": 80,
+    "cpus_allowed": "3"
+   }
+  ],
+  "solver_fifo_cpu3": true,
+  "other_threads": 13,
+  "other_threads_allowed_on_cpu3": [],
+  "other_threads_not_fifo": true,
+  "helper_thread_set": [
+   {
+    "tid": 38064,
+    "policy": "SCHED_FIFO",
+    "priority": 80,
+    "cpus": [
+     3
+    ],
+    "ok": true,
+    "errors": []
+   }
+  ],
+  "fifo_set_before_first_tick_s": 28.259344787998998,
+  "fifo_before_first_tick": true,
+  "settings_as_planned": true
+ },
+ "smoke_rule": "p99 <= 42 ms: go on to the HIL block"
+}
