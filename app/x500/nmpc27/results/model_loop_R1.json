@@ -1,0 +1,48 @@
+{
+ "label": "NMPC 2027 diagnostic: SQP-B with a perfect PX4CL model (SIL-model analysis, no Gazebo, no PX4)",
+ "ref": "R1",
+ "point": "x500_est_h0_sat9",
+ "charge_s": 0.046,
+ "results": [
+  {
+   "arm": "B1",
+   "weights": null,
+   "rmse_3d_mm": 61.79704361000783,
+   "rmse_t5_mm": 25.32849970747803,
+   "along_mean_mm": -10.607167475649378,
+   "along_mean_t5_mm": 0.633561603923187,
+   "cross_rms_mm": 30.04165207113047,
+   "rejected_solves": 0
+  },
+  {
+   "arm": "sqpB",
+   "weights": "W8m",
+   "rmse_3d_mm": 130.14901666434517,
+   "rmse_t5_mm": 126.27623590902914,
+   "along_mean_mm": 100.59553547495031,
+   "along_mean_t5_mm": 116.52146326486873,
+   "cross_rms_mm": 38.05430679065559,
+   "rejected_solves": 0
+  },
+  {
+   "arm": "sqpB",
+   "weights": "W8m-rhalf",
+   "rmse_3d_mm": 73.9619754951023,
+   "rmse_t5_mm": 58.063350175749534,
+   "along_mean_mm": 43.34874768834483,
+   "along_mean_t5_mm": 54.30568096329677,
+   "cross_rms_mm": 22.910063236525275,
+   "rejected_solves": 0
+  },
+  {
+   "arm": "sqpB",
+   "weights": "W8m-r2",
+   "rmse_3d_mm": 130.5197004306703,
+   "rmse_t5_mm": 122.94315456277975,
+   "along_mean_mm": -102.23883987107854,
+   "along_mean_t5_mm": -96.40814700507002,
+   "cross_rms_mm": 74.23379066021681,
+   "rejected_solves": 0
+  }
+ ]
+}

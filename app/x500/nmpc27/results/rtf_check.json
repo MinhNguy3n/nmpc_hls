@@ -1,0 +1,106 @@
+{
+ "label": "NMPC 2027 Task 5 RTF check (SITL, R1 seed 6)",
+ "rule": "r_c = the largest RTF in {0.5, 0.25, 0.1, 0.05} at which SQP-B-conv on R1 seed 6 has 0 late ticks (the node's own\ndeadline: plan arrival <= t_apply = now + 46 ms on the ROS clock; overrun-skipped ticks count as late too). Then\nSQP-B on R1 seed 6 at 0.5 and at r_c: |dRMSE| <= 1 mm (3-D RMSE, analyze_h0.analyze, the tuning's metric), else stop\nand report to the user. Reads the runs nmpc27_rtf<x>_{conv,sqpB}_R1_seed6_*; writes results/rtf_check.json.\nOffline only (never during a Gazebo run).",
+ "conv_steps": [
+  {
+   "run": "nmpc27_rtf0p5_conv_R1_seed6_20261226_032815",
+   "world": "world arena_7x8 real_time_factor 0.5",
+   "realised_rtf": 0.5,
+   "ticks": 800,
+   "solves": 796,
+   "late": 5,
+   "overruns_skipped": 4,
+   "late_total": 9,
+   "nlp_status_0": 776,
+   "nlp_status_2": 20,
+   "nlp_status_other": 0,
+   "solve_total_ms_median_p99_max_pc": [
+    1.204,
+    92.575,
+    109.309
+   ],
+   "outcome": "complete",
+   "supervisor_failed": false,
+   "rtf": 0.5
+  },
+  {
+   "run": "nmpc27_rtf0p25_conv_R1_seed6_20261226_033410",
+   "world": "world arena_7x8_rtf0p25 real_time_factor 0.25",
+   "realised_rtf": 0.25,
+   "ticks": 800,
+   "solves": 800,
+   "late": 0,
+   "overruns_skipped": 0,
+   "late_total": 0,
+   "nlp_status_0": 763,
+   "nlp_status_2": 37,
+   "nlp_status_other": 0,
+   "solve_total_ms_median_p99_max_pc": [
+    1.299,
+    94.454,
+    99.793
+   ],
+   "outcome": "complete",
+   "supervisor_failed": false,
+   "rtf": 0.25
+  }
+ ],
+ "r_c": 0.25,
+ "equivalence": {
+  "0p5": {
+   "run": "nmpc27_rtf0p5_sqpB_R1_seed6_20261226_033058",
+   "rmse_3d_m": 0.057548077374078806,
+   "valid": true,
+   "world": "world arena_7x8 real_time_factor 0.5",
+   "realised_rtf": 0.5,
+   "late_total": 0
+  },
+  "0p25": {
+   "run": "nmpc27_rtf0p25_sqpB_R1_seed6_20261226_033928",
+   "rmse_3d_m": 0.06158834416684972,
+   "valid": true,
+   "world": "world arena_7x8_rtf0p25 real_time_factor 0.25",
+   "realised_rtf": 0.25,
+   "late_total": 0
+  },
+  "d_rmse_m": 0.004040266792770912,
+  "pass": false
+ },
+ "repeats_description_only": {
+  "note": "deviation 2026-12-26: 3 repeats of SQP-B R1 seed 6 at RTF 0.5, description only; they do not change the 1 mm criterion or the verdict",
+  "runs": [
+   {
+    "tag": "rtf0p5rep1",
+    "run": "nmpc27_rtf0p5rep1_sqpB_R1_seed6_20261226_035519",
+    "rmse_3d_m": 0.06186439915638331,
+    "valid": true,
+    "realised_rtf": 0.5,
+    "late": 0
+   },
+   {
+    "tag": "rtf0p5rep2",
+    "run": "nmpc27_rtf0p5rep2_sqpB_R1_seed6_20261226_035802",
+    "rmse_3d_m": 0.05605410672727997,
+    "valid": true,
+    "realised_rtf": 0.5,
+    "late": 0
+   },
+   {
+    "tag": "rtf0p5rep3",
+    "run": "nmpc27_rtf0p5rep3_sqpB_R1_seed6_20261226_040045",
+    "rmse_3d_m": 0.05888976152404119,
+    "valid": true,
+    "realised_rtf": 0.5,
+    "late": 0
+   }
+  ],
+  "rtf0p5_all4_rmse_3d_m": [
+   0.057548077374078806,
+   0.06186439915638331,
+   0.05605410672727997,
+   0.05888976152404119
+  ],
+  "range_m": 0.005810292429103338,
+  "sd_m": 0.002471699881693932
+ }
+}

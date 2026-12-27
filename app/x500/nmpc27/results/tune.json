@@ -1,0 +1,75 @@
+{
+ "label": "NMPC 2027 Task 5 weight selection (SITL, R1, SQP-B, seeds 101-103)",
+ "rule": "selectable = all 3 runs valid (analyze_o2.run_ok); lowest median 3-D RMSE; ties within 1 cm to W8m; no solver regularisation (registered form, deviation 2026-12-26)",
+ "complete": true,
+ "table": {
+  "W8m": {
+   "runs": [
+    "nmpc27_tune3_W8m_R1_seed101_20261226_001721",
+    "nmpc27_tune3_W8m_R1_seed102_20261226_002529",
+    "nmpc27_tune3_W8m_R1_seed103_20261226_003338"
+   ],
+   "rmse_3d_m": [
+    0.05596392808738653,
+    0.059336383701115075,
+    0.05743628100962895
+   ],
+   "median_rmse_m": 0.05743628100962895,
+   "all_valid": true,
+   "max_tilt_deg": [
+    7.854489778896812,
+    7.977603691622927,
+    7.958157100528824
+   ],
+   "failures": []
+  },
+  "W8m-rhalf": {
+   "runs": [
+    "nmpc27_tune3_rhalf_R1_seed101_20261226_002004",
+    "nmpc27_tune3_rhalf_R1_seed102_20261226_002812",
+    "nmpc27_tune3_rhalf_R1_seed103_20261226_003621"
+   ],
+   "rmse_3d_m": [
+    0.07393949699821183,
+    0.0753791685492579,
+    0.07786051221025626
+   ],
+   "median_rmse_m": 0.0753791685492579,
+   "all_valid": true,
+   "max_tilt_deg": [
+    7.492489604619697,
+    7.506836937871372,
+    7.614982689863496
+   ],
+   "failures": []
+  },
+  "W8m-r2": {
+   "runs": [
+    "nmpc27_tune3_r2_R1_seed101_20261226_002247",
+    "nmpc27_tune3_r2_R1_seed102_20261226_003055",
+    "nmpc27_tune3_r2_R1_seed103_20261226_003904"
+   ],
+   "rmse_3d_m": [
+    0.1244573515244187,
+    0.12569986664838578,
+    0.12536981404754693
+   ],
+   "median_rmse_m": 0.12536981404754693,
+   "all_valid": true,
+   "max_tilt_deg": [
+    7.093906791487879,
+    7.272966531000072,
+    7.190514467053244
+   ],
+   "failures": []
+  }
+ },
+ "selection": {
+  "set": "W8m",
+  "median_rmse_m": 0.05743628100962895,
+  "best_median_m": 0.05743628100962895,
+  "tied_within_1cm": [
+   "W8m"
+  ]
+ }
+}

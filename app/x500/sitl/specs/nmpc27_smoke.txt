@@ -1,0 +1,12 @@
+# Stage nmpc27smoke (2026-12-26): the 2026-12-26 smoke ran as stage nmpc27, whose tags collide with the R3 block's seed 6; its two folders were renamed to nmpc27smoke_* (deviations log).
+# NMPC 2027 Task 5 smoke on R3, seed 6: B1 then SQP-B (weights from tune.json: nmpc27_B.args). If B1 trips a
+# supervisor stop, switch to the R3 fallback once (r 0.45 m; logged) and repeat; if that also stops, H2 is untestable.
+# The SQP-B run is also the Task 4 tilt check: px4_profile.txt (9 / <= 9 / < 0) and vehicle_attitude_setpoint <= 9 deg
+# + 0.1 over the whole run, takeoff and land included.
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0_sat9, one Gazebo at a time in a capped unit, no other job on
+# the PC (pgrep -af '[v]ivado|[v]itis|[x]sim|[a]iesim|[g]z sim' first). Every nmpc27* stage gets PX4_PROFILE=nmpc27
+# (MPC_TILTMAX_AIR 9, SYS_VEHICLE_RESP < 0 checked; arena_session.sh); MODE=sqp runs the -DX500_SQP=ON C++ node
+# (~/x500_cpp/build_jazzy_sqp). B1 is the Python node.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+nmpc27smoke b1_R3_seed6 b1 R3 6 0.0
+nmpc27smoke sqpB_R3_seed6 sqp R3 6 0.0 0 1 n2b nmpc27_B

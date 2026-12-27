@@ -41,6 +41,14 @@ if [ "${RESUME:-0}" != 1 ]; then
     exit 5
   fi
 fi
+# 2026-12-26 (NMPC 2027 RTF check): WORLD (env, default arena_7x8 = RTF 0.5) selects the arena world at launch; the
+# per-run timeout (1500 s at RTF 0.5) scales with 0.5 / RTF, since a slower world stretches the run in wall time.
+WORLD=${WORLD:-arena_7x8}
+case "$WORLD" in
+  arena_7x8) RUN_TIMEOUT=1500 ;; arena_7x8_rtf0p25) RUN_TIMEOUT=3000 ;;
+  arena_7x8_rtf0p1) RUN_TIMEOUT=7500 ;; arena_7x8_rtf0p05) RUN_TIMEOUT=15000 ;;
+  *) echo "WORLD=$WORLD: not an arena world"; exit 2 ;;
+esac
 grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHTS REFSTART STATEEST EXTRA; do
   WEIGHTS=${WEIGHTS:-1}
   NODE_ARGS=""
@@ -63,7 +71,7 @@ grep -vE '^\s*(#|$)' "$SPEC" | while read -r STAGE TAG MODE REF SEED LEAD WEIGHT
       exit 4
     fi
     echo "=== $(date +%H:%M:%S) $STAGE $TAG mode $MODE ref $REF seed $SEED lead $LEAD (attempt $attempt)"
-    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} NODE_IMPL=${NODE_IMPL:-python} CPP_SOLVER=${CPP_SOLVER:-} RECORD_CAMS=${RECORD_CAMS:-0} GPU=${GPU:-0} PX4_SYSID=${PX4_SYSID:-} CPP_NODE_BIN=${CPP_NODE_BIN:-} timeout 1500 "$RUN" arena < /dev/null 2>&1 \
+    STAGE=$STAGE TAG=$TAG MODE=$MODE REF=$REF SEED=$SEED LEAD=$LEAD WEIGHTS=$WEIGHTS MODEL=${MODEL:-x500_sniff_mocap} PX4CL_POINT=${PX4CL_POINT:-mockup_s5a} REMOTE=${REMOTE:-} REMOTE_MODEL=${REMOTE_MODEL:-} REF_START=${REFSTART:-0} STATE_EST=${STATEEST:-node} NODE_ARGS="$NODE_ARGS" HILK=${HILK:-0} HILK_CHECK=${HILK_CHECK:-0} GT_OFF=${GT_OFF:-0} CLOCK_RELAY=${CLOCK_RELAY:-0} NODE_IMPL=${NODE_IMPL:-python} CPP_SOLVER=${CPP_SOLVER:-} RECORD_CAMS=${RECORD_CAMS:-0} GPU=${GPU:-0} PX4_SYSID=${PX4_SYSID:-} CPP_NODE_BIN=${CPP_NODE_BIN:-} WORLD=$WORLD timeout "$RUN_TIMEOUT" "$RUN" arena < /dev/null 2>&1 \
       | grep -E "done:|exit code|already running|job is running|not found" | cut -c1-240
     if ls -d "$LOGS/${STAGE}_${TAG}"_*/arena.json >/dev/null 2>&1; then break; fi
     echo "    no arena.json: not started or aborted; retrying after the wait"

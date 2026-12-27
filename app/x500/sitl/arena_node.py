@@ -267,7 +267,7 @@ PHASES = ("preflight", "takeoff", "hover_start", "active", "hold_end", "land", "
 
 
 def start_pose(mode: str, ref: str, yaw_mode: str):
-    if mode in ("b0", "b1", "nmpc", "px4cl"):
+    if mode in ("b0", "b1", "nmpc", "px4cl", "sqp"):   # sqp: the C++ node's NMPC 2027 mode (spawn pose only)
         r = REF.ref_at(ref, 0.0, yaw_mode)
         return r.p.copy(), r.yaw
     if mode == "axis":

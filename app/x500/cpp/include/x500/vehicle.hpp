@@ -19,15 +19,19 @@ namespace ref {
 constexpr double RADIUS = 2.0, LAP_S = 20.0, Z_R1 = 1.5, Z0_R2 = 1.0, Z1_R2 = 2.5;
 constexpr double OMEGA = 2 * PI / LAP_S;   // 2 * math.pi / LAP_S
 constexpr double DURATION = 2 * LAP_S;     // LAPS * LAP_S (int * float)
+// R3 (NMPC 2027): radius 0.43 m at 0.75 m/s about the same centre, z = Z_R1, the same run length
+constexpr double RADIUS_R3 = 0.43, SPEED_R3 = 0.75;
+constexpr double OMEGA_R3 = SPEED_R3 / RADIUS_R3;  // SPEED_R3 / RADIUS_R3
+enum Id : int { R1 = 0, R2 = 1, R3 = 2 };
 // arena and fence (REF.ARENA, REF.FENCE)
 constexpr double AX0 = -3.5, AX1 = 3.5, AY0 = -4.0, AY1 = 4.0, NET_H = 5.0, FENCE_MARGIN = 1.0;
 constexpr double FX0 = AX0 + FENCE_MARGIN, FX1 = AX1 - FENCE_MARGIN, FY0 = AY0 + FENCE_MARGIN, FY1 = AY1 - FENCE_MARGIN;
 constexpr double FZ0 = 0.5, FZ1 = 3.0;
 
-bool is_r2(const std::string& name);  // throws on an unknown name
-V3 ref_p(bool r2, double t);
-double ref_yaw(double t);             // yaw_mode tangent
-V3 ref_v(bool r2, double t);          // ref_at(...).v
+Id id_of(const std::string& name);    // throws on an unknown name
+V3 ref_p(Id r, double t);
+double ref_yaw(Id r, double t);       // yaw_mode tangent
+V3 ref_v(Id r, double t);             // ref_at(...).v
 }  // namespace ref
 
 // ------------------------------------------------------------------------------------------------ state_bridge.py

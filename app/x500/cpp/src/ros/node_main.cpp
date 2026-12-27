@@ -39,7 +39,11 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include "x500/node_core.hpp"
+#include "x500/solver_link.hpp"
 #include "x500/tcp_link.hpp"
+#if X500_SQP
+#include "x500/sqp_link.hpp"
+#endif
 
 using namespace x500;
 using px4_msgs::msg::FailsafeFlags;
@@ -118,7 +122,7 @@ std::map<std::string, std::map<std::string, std::pair<bool, long>>> cpuidle() {
 // ---------------------------------------------------------------------------------------------- the node
 class Arena : public rclcpp::Node, public Env, public Out {
  public:
-  Arena(const Config& cfg, TcpLink& link)
+  Arena(const Config& cfg, SolverLink& link)
       : rclcpp::Node("x500_arena",
                      rclcpp::NodeOptions().parameter_overrides({rclcpp::Parameter("use_sim_time", !cfg.system_time)})),
         cfg_(cfg),
@@ -213,7 +217,12 @@ class Arena : public rclcpp::Node, public Env, public Out {
     else
       pub_cmd_ = create_publisher<VehicleCommand>(topic<VehicleCommand>("/fmu/in/vehicle_command"), q);
     // the HIL link (connected before the node: the config line and the model check)
-    {
+    if (cfg_.mode == "sqp") {  // NMPC 2027: the SQP backend in this process (SqpLink); no server, no PSO config
+      core_.hil_backend = link_.config_line;
+      core_.hil_model = "px4cl_" + cfg_.px4cl_point;
+      core_.hil_config = "[]";
+      core_.event("SQP: " + link_.config_line + ", model " + core_.hil_model);
+    } else {
       std::istringstream is(link_.config_line);
       std::string w;
       std::vector<std::string> tok;
@@ -378,6 +387,7 @@ class Arena : public rclcpp::Node, public Env, public Out {
     }
     std::vector<Log*> ls = core_.logs();
     ls.push_back(&L_spans_);
+    for (Log* l : link_.logs()) ls.push_back(l);  // NMPC 2027: the SQP log (none for the TCP link)
     writer_ = std::make_unique<LogWriter>(out + "/raw", ls, 1.0, [this](std::string& o) { core_.drain_events(o); });
     writer_->set_console([this] { drain_console(); });
     {
@@ -531,11 +541,12 @@ class Arena : public rclcpp::Node, public Env, public Out {
         return;
       }
       core_.complete(job, rep, w0, s0, m_reply, rep.ok ? m_reply - link_.t0() : NAN);
+      link_.after_reply(job.k);  // NMPC 2027: the SQP diagnostics, after the plan is stored (TCP: nothing)
     }
   }
 
   Config cfg_;
-  TcpLink& link_;
+  SolverLink& link_;
   FixedCharge charge_;
   NodeCore core_;
   Log L_spans_;
@@ -612,12 +623,20 @@ int main(int argc, char** argv) {
   cfg.chunked_logs = true;
   name_this_thread("x500_node");
   int rc = 2;
-  std::unique_ptr<TcpLink> link;
+  std::unique_ptr<SolverLink> link;
   std::shared_ptr<Arena> node;
   double t_wall0 = mono_s();
   try {
     const long memavail0 = meminfo_kb("MemAvailable");
-    link = std::make_unique<TcpLink>(cfg.remote, cfg.remote_deadline);
+    if (cfg.mode == "sqp") {
+#if X500_SQP
+      link = std::make_unique<SqpLink>(cfg.sqp_variant, cfg.sqp_conv, cfg.sqp_weights, true);
+#else
+      throw std::invalid_argument("--mode sqp: this x500_node was built without -DX500_SQP=ON");
+#endif
+    } else {
+      link = std::make_unique<TcpLink>(cfg.remote, cfg.remote_deadline);
+    }
     node = std::make_shared<Arena>(cfg, *link);  // the bounded logs are reserved and pre-faulted here
     node->start_writer(cfg.out, args);              // ... and the writer's spare buffers here, before any spin
     node->memavail_start_kb = memavail0;

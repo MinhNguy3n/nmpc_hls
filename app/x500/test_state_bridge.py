@@ -172,7 +172,7 @@ def test_extrapolate():
 
 # ---------------------------------------------------------------- references
 
-@pytest.mark.parametrize("name", REF.NAMES)
+@pytest.mark.parametrize("name", ("R1", "R2"))
 def test_references_inside_fence_and_speed(name):
     ts = np.linspace(-1, REF.DURATION + 1, 2001)
     margins = [REF.fence_margin(REF.ref_at(name, t).p) for t in ts]
@@ -181,6 +181,24 @@ def test_references_inside_fence_and_speed(name):
     assert np.allclose(speeds, 2 * math.pi * 2.0 / 20.0)
     assert np.allclose(REF.ref_at(name, -0.5).v, 0) and np.allclose(REF.ref_at(name, REF.DURATION + 1).v, 0)
     assert np.allclose(REF.ref_at(name, 0).p, [2.0, 0.0, 1.5 if name == "R1" else 1.0])
+
+
+def test_r3_nmpc2027():
+    """R3 (NMPC 2027 plan, frozen): radius 0.43 m, 0.75 m/s, z 1.5 m, the R1 centre and run length; inside the fence."""
+    ts = np.linspace(-1, REF.DURATION + 1, 4001)
+    assert min(REF.fence_margin(REF.ref_at("R3", t).p) for t in ts) >= 0.49
+    for t in ts[(ts >= 0) & (ts <= REF.DURATION)]:
+        r = REF.ref_at("R3", t)
+        assert np.linalg.norm(r.v[:2]) == pytest.approx(0.75) and np.linalg.norm(r.a) == pytest.approx(0.75 ** 2 / 0.43)
+        assert math.hypot(r.p[0], r.p[1]) == pytest.approx(0.43) and r.p[2] == 1.5
+        assert REF.ref_p("R3", t) == tuple(r.p) and REF.ref_yaw("R3", t) == r.yaw
+    assert np.allclose(REF.ref_at("R3", 0).p, [0.43, 0.0, 1.5]) and np.allclose(REF.ref_at("R3", -0.5).v, 0)
+    assert 2 * math.pi / REF.OMEGA_R3 == pytest.approx(3.6024, abs=1e-4)
+    # constant yaw for R3 (NMPC 2027): pi / 2 throughout, the tangent heading at the start; the C++ node's value
+    for t in (-0.5, 0.0, 7.3, REF.DURATION, REF.DURATION + 1):
+        assert REF.ref_yaw("R3", t, "constant") == REF.ref_at("R3", t, "constant").yaw == math.pi / 2 == 1.5707963267948966
+        assert REF.ref_at("R3", t, "constant").yaw_rate == 0.0
+    assert REF.ref_yaw("R3", 0.0, "tangent") == REF.ref_yaw("R3", 0.0, "constant")
 
 
 def test_r2_helix_and_yaw_modes():

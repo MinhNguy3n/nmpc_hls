@@ -41,6 +41,7 @@ Config parse_args(const std::vector<std::string>& in, bool allow_drawn) {
   }
   Config c;
   std::string mode;
+  bool variant_given = false;
   for (size_t i = 0; i < a.size(); i++) {
     const std::string& f = a[i];
     auto val = [&]() -> std::string {
@@ -48,6 +49,11 @@ Config parse_args(const std::vector<std::string>& in, bool allow_drawn) {
       return a[++i];
     };
     if (f == "--mode") mode = val();
+    else if (f == "--variant") {
+      c.sqp_variant = val();
+      variant_given = true;
+    } else if (f == "--conv") c.sqp_conv = true;
+    else if (f == "--sqp-weights") c.sqp_weights = val();
     else if (f == "--weights") c.weights = to_i(val());
     else if (f == "--px4cl-point") c.px4cl_point = val();
     else if (f == "--ref") c.ref = val();
@@ -90,11 +96,21 @@ Config parse_args(const std::vector<std::string>& in, bool allow_drawn) {
       throw std::invalid_argument("not ported or unknown: " + f);
     }
   }
-  if (mode != "px4cl") throw std::invalid_argument("--mode px4cl only (got '" + mode + "')");
-  if (c.remote.empty()) throw std::invalid_argument("--remote HOST:PORT is required (the solver is the link)");
-  if (c.yaw_mode != "tangent") throw std::invalid_argument("--yaw-mode tangent only");
+  if (mode != "px4cl" && mode != "sqp") throw std::invalid_argument("--mode px4cl|sqp only (got '" + mode + "')");
+  c.mode = mode;
+  if (mode == "px4cl") {
+    if (c.remote.empty()) throw std::invalid_argument("--remote HOST:PORT is required (the solver is the link)");
+    if (variant_given || c.sqp_conv || !c.sqp_weights.empty())
+      throw std::invalid_argument("--variant, --conv and --sqp-weights need --mode sqp");
+  } else {
+    if (!c.remote.empty()) throw std::invalid_argument("--mode sqp solves in this process: no --remote");
+    if (c.sqp_variant != "A" && c.sqp_variant != "B") throw std::invalid_argument("--variant A|B");
+    if (c.sqp_conv && c.sqp_variant != "B") throw std::invalid_argument("--conv: variant B only");
+    if (c.sqp_weights.empty()) throw std::invalid_argument("--mode sqp needs --sqp-weights NAME");
+  }
+  if (c.yaw_mode != "tangent" && c.yaw_mode != "constant") throw std::invalid_argument("--yaw-mode tangent|constant");
   if (c.state_est != "node" && c.state_est != "n2b") throw std::invalid_argument("--state-est node|n2b");
-  ref::is_r2(c.ref);
+  ref::id_of(c.ref);
   if (!c.charge_fixed && !allow_drawn) throw std::invalid_argument("--charge-fixed is required (no drawn charge)");
   if (c.charge_fixed && c.charge_mode != "board_distribution" && c.charge_mode != "fixed_max")
     throw std::invalid_argument("--charge-mode");
@@ -141,7 +157,8 @@ Point load_point(const std::string& path) {
 NodeCore::NodeCore(const Config& cfg, Env& env, Out& out, Link& link, ChargeSource& charge,
                    std::function<void(Job)> post)
     : c_(cfg), env_(env), out_(out), link_(link), charge_(charge), post_(std::move(post)), consts_(cfg.point),
-      u_scale_(cfg.point.u_scale()), r2_(ref::is_r2(cfg.ref)), n2b_(cfg.state_est == "n2b") {
+      u_scale_(cfg.point.u_scale()), ref_id_(ref::id_of(cfg.ref)), n2b_(cfg.state_est == "n2b"),
+      yaw_const_(cfg.yaw_mode == "constant") {
   // bounded (the node, a writer thread takes the chunks): rows for CHUNK_S = 120 s at the highest expected rate
   // (go-session0-logging 3.1: a writer stalled up to 120 s drops nothing; it was 10 s), never reallocated, pre-faulted;
   // unbounded (the harness): every row in memory, a first reserve for 200 s of a run
@@ -167,9 +184,9 @@ NodeCore::NodeCore(const Config& cfg, Env& env, Out& out, Link& link, ChargeSour
   L_rx.init("rx", 4, rows(60), b);
   L_dry.init("dry", 7, rows(40), b);
   // start_pose: ref_at(ref, 0).p, .yaw
-  const V3 p0 = ref::ref_p(r2_, 0.0);
+  const V3 p0 = ref::ref_p(ref_id_, 0.0);
   for (int i = 0; i < 3; i++) p_start_[i] = p0[i];
-  yaw_start_ = ref::ref_yaw(0.0);
+  yaw_start_ = yaw_at(0.0);
   for (int i = 0; i < 3; i++) {
     last_sp_p_[i] = p_start_[i];
     last_sp_v_[i] = 0.0;
@@ -178,7 +195,7 @@ NodeCore::NodeCore(const Config& cfg, Env& env, Out& out, Link& link, ChargeSour
   stale_.acc_s = c_.stale_acc;
   stale_.ticks = c_.stale_ticks;
   if (c_.ref_start) {  // ref_start_u: np.clip(ref_at(ref, 0).v / U_SCALE, -100, 100)
-    const V3 v = ref::ref_v(r2_, 0.0);
+    const V3 v = ref::ref_v(ref_id_, 0.0);
     for (int i = 0; i < 3; i++) {
       double x = v[i] / u_scale_[i];
       if (!std::isnan(x)) {
@@ -622,7 +639,7 @@ void NodeCore::tick() {
   }
   job.xref.assign(NH * 12, 0.0);
   for (int i = 0; i < NH; i++) {
-    const V3 p = ref::ref_p(r2_, t_apply - *active_t0_ + (i + 1) * TS);
+    const V3 p = ref::ref_p(ref_id_, t_apply - *active_t0_ + (i + 1) * TS);
     for (int j = 0; j < 3; j++) job.xref[i * 12 + j] = p[j];
   }
   bool busy;
@@ -884,9 +901,9 @@ void NodeCore::stream() {
   if (phase_ == "active") {
     const double ta = now - *active_t0_;
     if (ta >= ref::DURATION) {  // active_s = REF.DURATION
-      const V3 pe = ref::ref_p(r2_, ref::DURATION);
+      const V3 pe = ref::ref_p(ref_id_, ref::DURATION);
       for (int i = 0; i < 3; i++) end_p_[i] = pe[i];
-      end_yaw_ = ref::ref_yaw(ref::DURATION);
+      end_yaw_ = yaw_at(ref::DURATION);
       set_phase("hold_end");
     } else {
       double p[3], v[3], yw;
@@ -900,7 +917,7 @@ void NodeCore::stream() {
         event("supervisor: " + sup_.reasons[0]);
         send(hold_p_, Z3, hold_yaw_, 2);
       } else {
-        if (!std::isfinite(yw)) yw = ref::ref_yaw(now - *active_t0_);
+        if (!std::isfinite(yw)) yw = yaw_at(now - *active_t0_);
         send(p, v, yw, 1);
       }
       return;
@@ -1020,7 +1037,7 @@ void NodeCore::tick_dry() {
   const double tr = std::fmod(t_apply - *active_t0_, ref::DURATION);  // the reference repeats
   job.xref.assign(NH * 12, 0.0);
   for (int i = 0; i < NH; i++) {
-    const V3 p = ref::ref_p(r2_, tr + (i + 1) * TS);
+    const V3 p = ref::ref_p(ref_id_, tr + (i + 1) * TS);
     for (int j = 0; j < 3; j++) job.xref[i * 12 + j] = p[j];
   }
   L_dry.add({static_cast<double>(k), now, fixed ? 1.0 : 0.0, valid ? 1.0 : 0.0, odom_age, acc_age, t_meas});
@@ -1105,9 +1122,9 @@ void NodeCore::stream_dry() {
       pp[i] = last_sp_p_[i];
       vv[i] = last_sp_v_[i];
     }
-    send(pp, vv, ref::ref_yaw(std::fmod(now - *active_t0_, ref::DURATION)), 2);
+    send(pp, vv, yaw_at(std::fmod(now - *active_t0_, ref::DURATION)), 2);
   } else {
-    send(p, v, ref::ref_yaw(std::fmod(now - *active_t0_, ref::DURATION)), 1);
+    send(p, v, yaw_at(std::fmod(now - *active_t0_, ref::DURATION)), 1);
   }
 }
 

@@ -65,12 +65,14 @@ session)
 arena)
   # S2: one arena session (arena_session.sh). Env passed through: MODE, REF, YAW_MODE, SEED, SOLVER, CHARGE,
   # DURATION, STALL_AT, STALL_S, TAG, LEAD, STAGE, WEIGHTS, MODEL, PX4CL_POINT, REMOTE (HIL: KV260 HOST:PORT).
+  # NMPC 2027: PX4_PROFILE=nmpc27 (MPC_TILTMAX_AIR = 9, SYS_VEHICLE_RESP < 0 checked; arena_session.sh).
   docker run "${ARGS[@]}" -e MODE="${MODE:?MODE}" -e REF="${REF:-R1}" -e YAW_MODE="${YAW_MODE:-tangent}" \
     -e SEED="${SEED:-1}" -e SOLVER="${SOLVER:-float}" -e CHARGE="${CHARGE:-board_distribution}" \
     -e DURATION="${DURATION:-60}" -e STALL_AT="${STALL_AT:-0}" -e STALL_S="${STALL_S:-1.0}" -e TAG="${TAG:-}" \
     -e LEAD="${LEAD:-0.0}" -e STAGE="${STAGE:-s2}" -e WEIGHTS="${WEIGHTS:-1}" -e MODEL="${MODEL:-x500_sniff_mocap}" \
     -e PX4CL_POINT="${PX4CL_POINT:-mockup_s5a}" -e REMOTE="${REMOTE:-}" -e REMOTE_MODEL="${REMOTE_MODEL:-}" -e NODE_ARGS="${NODE_ARGS:-}" -e HILK="${HILK:-0}" -e HILK_CHECK="${HILK_CHECK:-0}" -e GT_OFF="${GT_OFF:-0}" -e CLOCK_RELAY="${CLOCK_RELAY:-0}" -e REF_START="${REF_START:-0}" -e STATE_EST="${STATE_EST:-node}" \
     -e NODE_IMPL="${NODE_IMPL:-python}" -e CPP_SOLVER="${CPP_SOLVER:-}" -e RECORD_CAMS="${RECORD_CAMS:-0}" -e PX4_SYSID="${PX4_SYSID:-}" -e CPP_NODE_BIN="${CPP_NODE_BIN:-}" -e SUP_TEST="${SUP_TEST:-}" \
+    -e PX4_PROFILE="${PX4_PROFILE:-}" -e WORLD="${WORLD:-arena_7x8}" \
     "$IMAGE" bash /home/ubuntu/nmpc_hls/app/x500/sitl/arena_session.sh
   ;;
 suppin)

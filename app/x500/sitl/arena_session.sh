@@ -9,7 +9,12 @@ source /opt/ros/jazzy/setup.bash
 source ~/px4_ws/install/setup.bash
 set -uo pipefail
 MODEL=${MODEL:-x500_sniff_mocap}     # 2026-12-02: overridable (x500_est_mocap etc.); default = the mockup
-WORLD=arena_7x8
+WORLD=${WORLD:-arena_7x8}             # 2026-12-26 (NMPC 2027 RTF check): arena_7x8 (RTF 0.5, the standard) or one of its
+case "$WORLD" in                      # copies arena_7x8_rtf0p25/0p1/0p05 (nmpc27/make_rtf_worlds.py); chosen at launch only
+  arena_7x8|arena_7x8_rtf0p25|arena_7x8_rtf0p1|arena_7x8_rtf0p05) ;;
+  *) echo "WORLD=$WORLD: not an arena world"; exit 2 ;;
+esac
+if [ "$WORLD" != arena_7x8 ] && [ "${RECORD_CAMS:-0}" = 1 ]; then echo "RECORD_CAMS needs WORLD=arena_7x8"; exit 2; fi
 MODE=${MODE:?MODE}
 REF=${REF:-R1}
 YAW_MODE=${YAW_MODE:-tangent}
@@ -27,6 +32,16 @@ STATE_EST=${STATE_EST:-node}             # N1 2026-12-05: node | n2b (px4cl mode
 REMOTE=${REMOTE:-}                       # H2 (2026-12-05): HOST:PORT of the KV260 solve server (px4cl mode = HIL)
 # W8 HIL (2026-12-05): REMOTE is passed to px4cl runs only (B1 anchors in a HIL block stay local); REMOTE_MODEL (e.g.
 # px4cl_x500_est_h0_W8_axis) makes the node refuse a server that reports another model.
+# NMPC 2027 (plan Task 4): MODE=sqp exists only in the C++ node (x500_node built with -DX500_SQP=ON) and runs at the
+# a_sat model point; every nmpc27* stage (B1 included) gets the 9 deg PX4 profile, so a block cannot run without it.
+if [ "$MODE" = sqp ]; then
+  NODE_IMPL=cpp
+  CPP_NODE_BIN=${CPP_NODE_BIN:-$HOME/x500_cpp/build_jazzy_sqp/x500_node}   # the -DX500_SQP=ON build (nmpc27/build_node_jazzy.sh)
+  [ "$PX4CL_POINT" = x500_est_h0_sat9 ] || { echo "MODE=sqp needs PX4CL_POINT=x500_est_h0_sat9 (got $PX4CL_POINT)"; exit 2; }
+fi
+# R3 flies with constant yaw (pi / 2, the start heading; references.py "constant"), B1 and SQP alike (deviation
+# 2026-12-25, user: tangent yaw would spin the vehicle at 1.744 rad/s with no yaw-rate feedforward); R1, R2 keep tangent.
+case "${STAGE:-}" in nmpc27*) PX4_PROFILE=nmpc27; [ "$REF" = R3 ] && YAW_MODE=constant ;; esac
 TAG=${TAG:-${MODE}_${REF}_seed${SEED}}
 OUT=~/logs/x500_sitl/${STAGE:-s2}_${TAG}_$(date +%Y%m%d_%H%M%S)
 mkdir -p "$OUT"
@@ -52,6 +67,8 @@ echo "s2 session $TAG: mode $MODE ref $REF yaw $YAW_MODE seed $SEED solver $SOLV
 git -C "$PX4_DIR" describe --tags --exact-match > "$OUT/px4_version.txt"
 sha256sum "$B/etc/init.d-posix/airframes/"*"_gz_$MODEL" "$PX4_DIR/Tools/simulation/gz/models/$MODEL/model.sdf" \
   "$PX4_DIR/Tools/simulation/gz/worlds/$WORLD.sdf" > "$OUT/installed_sha256.txt" 2>&1
+echo "world $WORLD real_time_factor $(grep -o '<real_time_factor>[^<]*' "$PX4_DIR/Tools/simulation/gz/worlds/$WORLD.sdf" | cut -d'>' -f2)" \
+  > "$OUT/world.txt"
 rm -f "$B"/rootfs/parameters*.bson "$B"/rootfs/dataman
 touch "$OUT/.start"
 
@@ -71,6 +88,28 @@ if [ -n "${PX4_SYSID:-}" ]; then
   ( cd "$B/rootfs" && "$B/bin/px4-param" set MAV_SYS_ID "$PX4_SYSID" && "$B/bin/px4-commander" stop && sleep 2 &&
     "$B/bin/px4-commander" start && sleep 3 && "$B/bin/px4-listener" vehicle_status -n 1 | grep -E "system_id|component_id|arming_state|nav_state" ) \
     > "$OUT/px4_sysid.txt" 2>&1
+fi
+# (NMPC 2027, plan Task 4) PX4_PROFILE=nmpc27: MPC_TILTMAX_AIR = 9 deg in every new run (B1 included), set before the
+# node starts; read back with MPC_TILTMAX_LND (PX4 forces it <= the air value) and SYS_VEHICLE_RESP, which must be
+# < 0: otherwise PX4 rewrites the tilt limit to >= 45 deg (MulticopterPositionControl.cpp:137-142). 9 deg is below the
+# parameter's documented minimum of 20 (off-label on purpose; the firmware clamps only the high side). Any failed
+# check stops the session before the node exists. Evidence: $OUT/px4_profile.txt.
+if [ "${PX4_PROFILE:-}" = nmpc27 ]; then
+  pval() { grep -E "(^|[[:space:]])$1 \[" "$OUT/px4_profile.txt" | grep -oE ':[[:space:]]*-?[0-9.]+' | tail -1 | tr -d ': \t'; }
+  ( cd "$B/rootfs" && "$B/bin/px4-param" set MPC_TILTMAX_AIR 9 ) > "$OUT/px4_profile.txt" 2>&1
+  # PX4's position controller commits MPC_TILTMAX_LND <= the air value on its next parameter update (it took > 1 s in
+  # the first tuning batch, 2026-12-25): poll up to 20 s for PX4's own clamp; the check below still decides
+  for _ in $(seq 20); do
+    sleep 1
+    ( cd "$B/rootfs" && "$B/bin/px4-param" show MPC_TILTMAX_LND ) >> "$OUT/px4_profile.txt" 2>&1
+    python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 9.0 else 1)" "$(pval MPC_TILTMAX_LND)" 2>/dev/null && break
+  done
+  ( cd "$B/rootfs" && "$B/bin/px4-param" show MPC_TILTMAX_AIR && "$B/bin/px4-param" show MPC_TILTMAX_LND &&
+    "$B/bin/px4-param" show SYS_VEHICLE_RESP ) >> "$OUT/px4_profile.txt" 2>&1
+  TA=$(pval MPC_TILTMAX_AIR); TL=$(pval MPC_TILTMAX_LND); VR=$(pval SYS_VEHICLE_RESP)
+  echo "nmpc27 profile: MPC_TILTMAX_AIR=$TA MPC_TILTMAX_LND=$TL SYS_VEHICLE_RESP=$VR" | tee -a "$OUT/px4_profile.txt"
+  python3 -c "import sys; a, l, r = map(float, sys.argv[1:4]); sys.exit(0 if a == 9.0 and l <= 9.0 and r < 0 else 1)" \
+    "${TA:-nan}" "${TL:-nan}" "${VR:-nan}" || { echo "nmpc27 profile check FAILED (see px4_profile.txt): stopping"; exit 4; }
 fi
 gz topic -l > "$OUT/gz_topics.txt" 2>&1
 GT=/model/${MODEL}_0/odometry_gt
@@ -160,5 +199,7 @@ if [ -n "$REC_PID" ]; then                 # stop the recorder (it writes on SIG
 fi
 echo "arena_node exit code: $rc (exit codes: 0 = complete, 2 = failed or incomplete, 3 = HIL-K not accepted)"
 find "$B/rootfs/log" -name '*.ulg' -newer "$OUT/.start" -exec cp {} "$OUT/" \; 2>/dev/null
+# NMPC 2027: the realised tilt setpoint and the tilt parameters from the ULog (recorded, not a stop; Task 5 decides)
+[ "${PX4_PROFILE:-}" = nmpc27 ] && python3 -B "$HERE/../nmpc27/tilt_check.py" "$OUT" > "$OUT/tilt_check.log" 2>&1
 grep -E "WARN|ERROR" "$OUT/px4.log" | head -40 > "$OUT/px4_warnings.txt"
 exit $rc

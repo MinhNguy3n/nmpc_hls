@@ -1,0 +1,8 @@
+# NMPC 2027 Task 5, description only (deviation 2026-12-26, user): 3 repeats of SQP-B on R1 seed 6 at the standard
+# RTF 0.5, to describe SITL's same-seed run-to-run spread next to the failed RTF equivalence check (4.04 mm). They do
+# not change the 1 mm criterion or any decision. Run with WORLD=arena_7x8 MODEL=x500_est_mocap
+# PX4CL_POINT=x500_est_h0_sat9, one Gazebo at a time, no other job on the PC.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+nmpc27 rtf0p5rep1_sqpB_R1_seed6 sqp R1 6 0.0 0 1 n2b nmpc27_B
+nmpc27 rtf0p5rep2_sqpB_R1_seed6 sqp R1 6 0.0 0 1 n2b nmpc27_B
+nmpc27 rtf0p5rep3_sqpB_R1_seed6 sqp R1 6 0.0 0 1 n2b nmpc27_B

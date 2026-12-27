@@ -1,0 +1,11 @@
+# NMPC 2027 (plan nmpc2027-sqp-rti-px4cl, Task 4): the SQP node's flags. The 46 ms charge = --charge-fixed 0.042 + T_HOST_PX4
+# 0.004 (as C3N-F2, args/c3n_fl2.args); --gc-pause-active and --lean-callbacks change nothing in the C++ node.
+# Evaluation arm SQP-B-conv (converged SQP, merit line search, KKT 1e-6, 100 iterations).
+# The weight set is chosen in Task 5 (tune.json) and written here BEFORE any block run; until then the node refuses
+# to start (unknown weight set). Change only TBD_AFTER_TASK5, and log the change in the deviations log.
+--charge-fixed 0.042
+--gc-pause-active
+--lean-callbacks
+--variant B
+--conv
+--sqp-weights W8m

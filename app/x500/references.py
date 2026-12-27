@@ -6,6 +6,10 @@ arena floor (7 m in x, 8 m in y). Yaw is about z up, counter-clockwise from +x (
   R1  circle of radius 2.0 m about the arena centre at z = 1.5 m, 20 s per lap, two laps, counter-clockwise
       seen from above, starting at (2, 0, 1.5)
   R2  the same circle with a helix: z from 1.0 m to 2.5 m linearly over the two laps
+  R3  (NMPC 2027, plan nmpc2027-sqp-rti-px4cl) a circle of radius 0.43 m about the same centre at z = 1.5 m, at
+      0.75 m/s (omega = 0.75 / 0.43 rad/s, lap 3.60 s), counter-clockwise, starting at (0.43, 0, 1.5); the same run
+      length as R1 (40 s). Steady centripetal acceleration 1.308 m/s^2 = 84.2 % of a_sat (tilt 9 deg); with
+      PX4CL's attitude lag the steady command is 94.0 % of a_sat. R1 and R2 are unchanged, operation for operation.
 Yaw modes: "tangent" (psi = travel direction, unwrapped, as the solver needs it; wrap it for PX4) and
 "constant" (psi = the tangent heading at the start, pi/2).
 Before t = 0 the reference is the start point at rest; after the end it is the end point at rest.
@@ -26,7 +30,10 @@ Z_R1 = 1.5
 Z_R2 = (1.0, 2.5)
 OMEGA = 2 * math.pi / LAP_S
 DURATION = LAPS * LAP_S
-NAMES = ("R1", "R2")
+RADIUS_R3 = 0.43
+SPEED_R3 = 0.75
+OMEGA_R3 = SPEED_R3 / RADIUS_R3
+NAMES = ("R1", "R2", "R3")
 
 ARENA = {"x": (-3.5, 3.5), "y": (-4.0, 4.0), "net_height": 5.0}
 FENCE_MARGIN = 1.0
@@ -43,8 +50,13 @@ class RefPoint:
     yaw_rate: float
 
 
+def _circle(name: str) -> tuple[float, float]:
+    """(radius, omega) of the reference's circle: R1, R2 the module constants (unchanged); R3 its own."""
+    return (RADIUS_R3, OMEGA_R3) if name == "R3" else (RADIUS, OMEGA)
+
+
 def _z(name: str, tc: float) -> tuple[float, float]:
-    if name == "R1":
+    if name in ("R1", "R3"):
         return Z_R1, 0.0
     z0, z1 = Z_R2
     rate = (z1 - z0) / DURATION
@@ -54,18 +66,19 @@ def _z(name: str, tc: float) -> tuple[float, float]:
 def ref_at(name: str, t: float, yaw_mode: str = "tangent") -> RefPoint:
     if name not in NAMES:
         raise ValueError(name)
+    radius, omega = _circle(name)
     tc = min(max(t, 0.0), DURATION)
     moving = 0.0 <= t <= DURATION
-    a = OMEGA * tc
+    a = omega * tc
     z, zd = _z(name, tc)
-    p = np.array([RADIUS * math.cos(a), RADIUS * math.sin(a), z])
+    p = np.array([radius * math.cos(a), radius * math.sin(a), z])
     if moving:
-        v = np.array([-RADIUS * OMEGA * math.sin(a), RADIUS * OMEGA * math.cos(a), zd])
-        acc = np.array([-RADIUS * OMEGA ** 2 * math.cos(a), -RADIUS * OMEGA ** 2 * math.sin(a), 0.0])
+        v = np.array([-radius * omega * math.sin(a), radius * omega * math.cos(a), zd])
+        acc = np.array([-radius * omega ** 2 * math.cos(a), -radius * omega ** 2 * math.sin(a), 0.0])
     else:
         v, acc = np.zeros(3), np.zeros(3)
     if yaw_mode == "tangent":
-        yaw, yaw_rate = a + math.pi / 2, (OMEGA if moving else 0.0)
+        yaw, yaw_rate = a + math.pi / 2, (omega if moving else 0.0)
     elif yaw_mode == "constant":
         yaw, yaw_rate = math.pi / 2, 0.0
     else:
@@ -78,10 +91,11 @@ def ref_p(name: str, t: float) -> tuple[float, float, float]:
     needs only the position; test_references_fast checks equality bit for bit)."""
     if name not in NAMES:
         raise ValueError(name)
+    radius, omega = _circle(name)
     tc = min(max(t, 0.0), DURATION)
-    a = OMEGA * tc
+    a = omega * tc
     z, _ = _z(name, tc)
-    return RADIUS * math.cos(a), RADIUS * math.sin(a), z
+    return radius * math.cos(a), radius * math.sin(a), z
 
 
 def ref_yaw(name: str, t: float, yaw_mode: str = "tangent") -> float:
@@ -90,7 +104,7 @@ def ref_yaw(name: str, t: float, yaw_mode: str = "tangent") -> float:
     if name not in NAMES:
         raise ValueError(name)
     tc = min(max(t, 0.0), DURATION)
-    a = OMEGA * tc
+    a = _circle(name)[1] * tc
     if yaw_mode == "tangent":
         return a + math.pi / 2
     if yaw_mode == "constant":

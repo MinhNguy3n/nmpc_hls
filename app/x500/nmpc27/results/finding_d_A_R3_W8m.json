@@ -1,0 +1,40 @@
+{
+ "case": [
+  "A",
+  "R3",
+  "W8m"
+ ],
+ "regularisation": 0.0,
+ "tol_kkt": 1e-10,
+ "max_iter_per_attempt": 2000,
+ "attempts": [
+  {
+   "hessian": "GAUSS_NEWTON",
+   "status": 2,
+   "iterations": 2000,
+   "residuals_stat_eq_ineq_comp": [
+    0.006463063080781592,
+    0.0008542754162275124,
+    0.0,
+    0.0006460903977574752
+   ],
+   "rti_status": 0,
+   "rti_step_dx_si": 0.28063459417892284,
+   "rti_step_du_mps": 0.28063459417892284
+  },
+  {
+   "hessian": "EXACT",
+   "status": 2,
+   "iterations": 2000,
+   "residuals_stat_eq_ineq_comp": [
+    8.519411085768546e-08,
+    4.531618136294213e-14,
+    0.0,
+    1.9999999999999994e-14
+   ],
+   "rti_status": 0,
+   "rti_step_dx_si": 0.01944824870624151,
+   "rti_step_du_mps": 0.01944824870624151
+  }
+ ]
+}

@@ -123,6 +123,40 @@ static void test_args() {
   CHECK(threw);
   const Point p = load_point(std::string(X500_POINTS_DIR) + "/x500_est_h0.json");
   CHECK(p.name == "x500_est_h0" && same(p.tau_xy, 0.2848) && same(p.v_xy_box, 0.7778) && same(p.Kd_xy, 0.2));
+  // NMPC 2027: --mode sqp (no --remote; --variant A|B, --conv for B only, --sqp-weights required), and its point
+  c = parse_args({"--mode", "sqp", "--ref", "R3", "--charge-fixed", "0.042", "--variant", "B", "--conv",
+                  "--sqp-weights", "W8m-rhalf", "--state-est", "n2b", "--ref-start"});
+  CHECK(c.mode == "sqp" && c.sqp_variant == "B" && c.sqp_conv && c.sqp_weights == "W8m-rhalf" && c.ref == "R3");
+  CHECK(parse_args({"--mode", "px4cl", "--remote", "h:1", "--charge-fixed", "0.04"}).mode == "px4cl");
+  const std::vector<std::vector<std::string>> bad = {
+      {"--mode", "sqp", "--remote", "h:1", "--charge-fixed", "0.04", "--sqp-weights", "W8m-r2"},  // remote
+      {"--mode", "sqp", "--charge-fixed", "0.04"},                                                // no weights
+      {"--mode", "sqp", "--charge-fixed", "0.04", "--variant", "A", "--conv", "--sqp-weights", "W8m-r2"},
+      {"--mode", "sqp", "--charge-fixed", "0.04", "--variant", "C", "--sqp-weights", "W8m-r2"},
+      {"--mode", "px4cl", "--remote", "h:1", "--charge-fixed", "0.04", "--variant", "B"},          // px4cl + sqp flag
+      {"--mode", "sqp", "--ref", "R4", "--charge-fixed", "0.04", "--sqp-weights", "W8m-r2"}};
+  for (const auto& b : bad) {
+    threw = false;
+    try {
+      parse_args(b);
+    } catch (const std::exception&) {
+      threw = true;
+    }
+    CHECK(threw);
+  }
+  // NMPC 2027: --yaw-mode constant (R3); references.ref_yaw(name, t, "constant") = math.pi / 2
+  c = parse_args({"--mode", "sqp", "--ref", "R3", "--yaw-mode", "constant", "--charge-fixed", "0.042", "--sqp-weights",
+                  "W8m-r2"});
+  CHECK(c.yaw_mode == "constant" && same(PI / 2, 1.5707963267948966));
+  threw = false;
+  try {
+    parse_args({"--mode", "sqp", "--yaw-mode", "spin", "--charge-fixed", "0.04", "--sqp-weights", "W8m-r2"});
+  } catch (const std::exception&) {
+    threw = true;
+  }
+  CHECK(threw);
+  const Point q = load_point(std::string(X500_POINTS_DIR) + "/x500_est_h0_sat9.json");
+  CHECK(q.name == "x500_est_h0_sat9" && same(q.a_xy_max, 1.553751359583701) && same(q.tau_xy, 0.2848));
 }
 
 // ---- vectors from cpp_vectors.py: records [u8 kind][payload]
@@ -239,6 +273,25 @@ static void test_vectors(const char* path) {
     }
 }
 
+// R3 (NMPC 2027): ref_p, ref_v, ref_yaw bit for bit as references.py (values printed by Python 3.12, repr)
+static void test_r3_reference() {
+  struct Row { double t, p[3], v[3], yaw; };
+  const Row rows[] = {
+      {-0.5, {0.43, 0.0, 1.5}, {0.0, 0.0, 0.0}, 1.5707963267948966},
+      {0.0, {0.43, 0.0, 1.5}, {-0.0, 0.75, 0.0}, 1.5707963267948966},
+      {1.0, {-0.07418455753152063, 0.42355241874395255, 1.5}, {-0.7387542187394521, -0.1293916701131174, 0.0}, 3.3149823733065245},
+      {7.3, {0.42407572061550025, 0.07113215295802706, 1.5}, {-0.12406770864772163, 0.739666954561919, 0.0}, 14.30335446632978},
+      {40.0, {0.3416895868869432, 0.2610521522857647, 1.5}, {-0.4553235214286594, 0.5959702096865288, 0.0}, 71.33823818726},
+      {41.0, {0.3416895868869432, 0.2610521522857647, 1.5}, {0.0, 0.0, 0.0}, 71.33823818726},
+  };
+  CHECK(ref::id_of("R3") == ref::R3 && ref::id_of("R1") == ref::R1 && ref::id_of("R2") == ref::R2);
+  for (const Row& r : rows) {
+    const V3 p = ref::ref_p(ref::R3, r.t), v = ref::ref_v(ref::R3, r.t);
+    for (int j = 0; j < 3; j++) CHECK(same(p[j], r.p[j]) && same(v[j], r.v[j]));
+    CHECK(same(ref::ref_yaw(ref::R3, r.t), r.yaw));
+  }
+}
+
 int main(int argc, char** argv) {
   std::printf("build: %s, np.linalg.norm as %s\n",
 #if defined(__aarch64__)
@@ -251,6 +304,7 @@ int main(int argc, char** argv) {
   test_reply_and_request();
   test_plan_and_sequencer();
   test_args();
+  test_r3_reference();
   if (argc > 1) test_vectors(argv[1]);
   std::printf("core tests: %d passed, %d failed\n", g_pass, g_fail);
   return g_fail ? 1 : 0;

@@ -19,6 +19,7 @@
 
 #include "x500/node_core.hpp"
 #include "x500/plan.hpp"
+#include "x500/solver_link.hpp"
 
 namespace x500 {
 
@@ -33,7 +34,7 @@ class SolveTimeout : public std::runtime_error {
   SolveTimeout() : std::runtime_error("no reply in time") {}
 };
 
-class TcpLink : public Link {
+class TcpLink : public SolverLink {
  public:
   TcpLink(const std::string& hostport, double timeout_s, double connect_timeout_s = 3.0) : timeout_s_(timeout_s) {
     const auto c = hostport.rfind(':');
@@ -76,7 +77,7 @@ class TcpLink : public Link {
   }
   // RemoteSolver.receive: rep.ok false on a timeout (the reply is then owed); m_reply = when "end" was read.
   // An "error" line throws (as the Python RuntimeError).
-  Reply receive(double& m_reply) {
+  Reply receive(double& m_reply) override {
     const double deadline = t0_ + timeout_s_;
     Reply rep;
     try {
@@ -97,10 +98,8 @@ class TcpLink : public Link {
     rep.ok = true;
     return rep;
   }
-  double t0() const { return t0_; }
+  double t0() const override { return t0_; }
   long owed() const { return owed_; }
-  std::string config_line;
-  long timeouts = 0;
 
  private:
   std::string readline(double deadline) {

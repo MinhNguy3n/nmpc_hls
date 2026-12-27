@@ -1,0 +1,143 @@
+{
+  "_doc": "W8 -> W8m: the PSO weight set W8 (option-2 set T1) mapped onto the acados OCP of ocp_px4cl.py (NMPC 2027 plan Task 3). Declared before any tuning run. Units: position in m, the input u in normalized units (+-100 = the v_sp box of x500_est_h0). The PSO sums its stage costs without a time-step factor; the OCP uses cost_scaling = 1 on every node to match. Decisions on the 8 deg box, the scaled-set base R and the rate bound: user, 2026-12-25 (deviations log of nmpc_sqp_rti).",
+  "mapping": [
+    {
+      "term": "position tracking, stages",
+      "w8": "Q = (1, 1, 1) on p_x, p_y, p_z of the predicted states x_1 .. x_{N-1}; reference xref[i] for x_{i+1}",
+      "w8m": "LINEAR_LS cost on p at nodes 1 .. N-1, W = diag(Q); node 0 (fixed x_0) has position weight 0",
+      "source": [
+        "app/x500/build_px4cl.py:55 (O2_SETS[8] = T1: Q (1, 1, 1))",
+        "hw/hls/source/include/hls_system.hpp:797-803 (horizon_step_error, i = 0 .. N-2 on x_horizon[i] = x_{i+1})",
+        "hw/hls/source/include/hls_system.hpp:828-831 (horizon_step_prediction)",
+        "hw/hls/source/include/config.hpp:225 (_controlled_state: p tracked)"
+      ]
+    },
+    {
+      "term": "position tracking, terminal",
+      "w8": "Qf = (30, 30, 30) on p of x_N (i_step == N-1)",
+      "w8m": "terminal LINEAR_LS cost on p at node N, W_e = diag(Qf)",
+      "source": [
+        "app/x500/build_px4cl.py:55 (T1: Qf (30, 30, 30))",
+        "hw/hls/source/include/hls_system.hpp:611-614 (Q_local = Qf[j] at the last step)"
+      ]
+    },
+    {
+      "term": "input effort",
+      "w8": "R = (0, 0, 0) on (u - uss)^2, uss = 0, every stage u_0 .. u_{N-1}",
+      "w8m": "LINEAR_LS cost on u at nodes 0 .. N-1, W = diag(R + R_reg), R_reg = 1e-8 (numerical regularisation only, not a weight)",
+      "source": [
+        "app/x500/build_px4cl.py:55 (T1: R 0.0)",
+        "hw/hls/source/include/hls_system.hpp:639-656 (one_step_u_error)",
+        "hw/hls/source/include/config.hpp:213 (_uss = 0)"
+      ]
+    },
+    {
+      "term": "input box",
+      "w8": "u in [-100, 100] per axis: particles clamped (verifyControlConstrains) and a 1e4 penalty outside",
+      "w8m": "hard bounds lbu = -100, ubu = 100 on u_0 .. u_{N-1}",
+      "source": [
+        "hw/hls/source/include/config.hpp:208-209 (_u_max, _u_min)",
+        "hw/hls/source/include/hls_system.hpp:650-654 (1e4 outside the box)"
+      ]
+    },
+    {
+      "term": "input rate",
+      "w8": "|u_k - u_{k-1}| <= du_max = (12.5, 12.5, 16.6666667) per stage, u_{-1} = the applied command u_curr; hard (particles clamped)",
+      "w8m": "hard linear constraint -du_max <= u_k - u_prev_k <= du_max on k = 0 .. N-1, with u_prev as 3 augmented states (u_prev_{k+1} = u_k; u_prev_0 = the applied command, part of x_0)",
+      "source": [
+        "hw/hls/source/include/config.hpp:212 (_du_max)",
+        "app/x500/build_px4cl.py:66 (DU_XY_DEFAULT 12.5 for W8)",
+        "hw/hls/source/src/hls_pso.cpp:1266-1308 (updateParticlesWithDuConstrains: x_ant from u_curr, clamp to the rate window)"
+      ],
+      "decision": "kept, hard (user, 2026-12-25)"
+    },
+    {
+      "term": "a_x / a_y tilt-envelope box",
+      "w8": "a_x, a_y 'controlled' with weight 0 and reference 0; outside the per-axis box +-0.9749 m/s^2 (8 deg, g tan 8 / sqrt 2) the state term becomes 1e4 a^2",
+      "w8m": "DROPPED. In W8 the box kept the tilt below the 10 deg supervisor stop while PX4's tilt limit was 45 deg; here PX4's own 9 deg limit (a_sat) and each variant's saturation treatment do that. Carried over, the 8 deg box would bind before a_sat on R3 (|a| 1.308 > 0.9749 m/s^2) and H2 would compare nothing.",
+      "source": [
+        "app/x500/build_px4cl.py:52-55 (O2_SETS: a_x/a_y box 0.9749 for T1)",
+        "hw/hls/source/include/config.hpp:225-227 (_controlled_state, _state_*_limits)",
+        "hw/hls/source/include/hls_system.hpp:618-623 (1e4 outside the limits)"
+      ],
+      "decision": "dropped (user, 2026-12-25); logged as a pre-data deviation"
+    }
+  ],
+  "R_reg": 1e-08,
+  "tuning_candidates": [
+    "W8m",
+    "W8m-rhalf",
+    "W8m-r2"
+  ],
+  "_tuning_doc": "Task 5 selects among the three pre-registered sets; ties within 1 cm go to W8m. All arms run with the solver-only regularisation levenberg_marquardt = 1.525e-5 (ocp_px4cl.LM_C). Deviation 2026-12-25 (user): supersedes the earlier removal of W8m (R = 0 now conditioned by the solver, not by an effort term).",
+  "sets": {
+    "W8m": {
+      "Q": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "Qf": [
+        30.0,
+        30.0,
+        30.0
+      ],
+      "R": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "du_max": [
+        12.5,
+        12.5,
+        16.6666667
+      ]
+    },
+    "W8m-rhalf": {
+      "Q": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "Qf": [
+        30.0,
+        30.0,
+        30.0
+      ],
+      "R": [
+        1.525e-05,
+        1.525e-05,
+        1.525e-05
+      ],
+      "du_max": [
+        12.5,
+        12.5,
+        16.6666667
+      ],
+      "_doc": "W8m-r1/2: input weight 0.5 x the base R = 3.05e-5 (W5's R, the only nonzero R of the declared PSO family; W8's own R is 0, so 'input weights x 0.5' would be 0). User, 2026-12-25"
+    },
+    "W8m-r2": {
+      "Q": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "Qf": [
+        30.0,
+        30.0,
+        30.0
+      ],
+      "R": [
+        6.1e-05,
+        6.1e-05,
+        6.1e-05
+      ],
+      "du_max": [
+        12.5,
+        12.5,
+        16.6666667
+      ],
+      "_doc": "W8m-r2: input weight 2 x the base R = 3.05e-5 (W5's R; hw/hls/source/include/config.hpp:247). User, 2026-12-25"
+    }
+  }
+}

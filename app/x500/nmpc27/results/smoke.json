@@ -1,0 +1,54 @@
+{
+ "label": "NMPC 2027 Task 5 R3 smoke (SITL, seed 6, R3 r 0.43 m, constant yaw); engineering only, no tracking error computed (R3 is H2's cell)",
+ "rule": "if B1 trips a supervisor stop, switch to the R3 fallback once; if that also stops, H2 is untestable",
+ "runs": {
+  "B1": {
+   "run": "nmpc27smoke_b1_R3_seed6_20261226_031008",
+   "outcome": "complete",
+   "supervisor_failed": false,
+   "supervisor_counts": {
+    "geofence": 0,
+    "tilt": 0,
+    "stale": 0,
+    "deadline": 0,
+    "safety": 0
+   },
+   "yaw_mode": "constant",
+   "px4_profile": "nmpc27 profile: MPC_TILTMAX_AIR=9.0000 MPC_TILTMAX_LND=9.0000 SYS_VEHICLE_RESP=-0.4000",
+   "tilt_sp_max_deg": 9.00001335144043,
+   "tilt_real_max_deg": 8.528112411499023,
+   "margin_to_supervisor_deg": 1.4718875885009766,
+   "tilt_check_pass": true
+  },
+  "SQP-B W8m": {
+   "run": "nmpc27smoke_sqpB_R3_seed6_20261226_031250",
+   "outcome": "complete",
+   "supervisor_failed": false,
+   "supervisor_counts": {
+    "geofence": 0,
+    "tilt": 0,
+    "stale": 0,
+    "deadline": 0,
+    "safety": 0
+   },
+   "yaw_mode": "constant",
+   "px4_profile": "nmpc27 profile: MPC_TILTMAX_AIR=9.0000 MPC_TILTMAX_LND=9.0000 SYS_VEHICLE_RESP=-0.4000",
+   "tilt_sp_max_deg": 9.00001335144043,
+   "tilt_real_max_deg": 8.61082649230957,
+   "margin_to_supervisor_deg": 1.3891735076904297,
+   "tilt_check_pass": true,
+   "ticks": 800,
+   "missed_deadlines": 0,
+   "accepted": 800,
+   "nlp_status_nonzero": 0,
+   "qp_status_nonzero": 0,
+   "solve_total_ms_median_p99_max_pc": [
+    1.742,
+    2.613,
+    3.094
+   ]
+  }
+ },
+ "fallback_used": false,
+ "h2_testable": true
+}

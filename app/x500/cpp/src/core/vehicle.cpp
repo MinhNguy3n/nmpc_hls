@@ -8,16 +8,21 @@ namespace x500 {
 
 // ------------------------------------------------------------------------------------------------ references.py
 namespace ref {
-bool is_r2(const std::string& name) {
-  if (name == "R1") return false;
-  if (name == "R2") return true;
+Id id_of(const std::string& name) {
+  if (name == "R1") return R1;
+  if (name == "R2") return R2;
+  if (name == "R3") return R3;
   throw std::invalid_argument("unknown reference " + name);
 }
 
+// references._circle: R1 and R2 use the module constants (unchanged), R3 its own
+static double radius_of(Id r) { return r == R3 ? RADIUS_R3 : RADIUS; }
+static double omega_of(Id r) { return r == R3 ? OMEGA_R3 : OMEGA; }
+
 static double tclip(double t) { return py_min(py_max(t, 0.0), DURATION); }
 
-static void z_of(bool r2, double tc, double& z, double& zd) {
-  if (!r2) {
+static void z_of(Id r, double tc, double& z, double& zd) {
+  if (r != R2) {
     z = Z_R1;
     zd = 0.0;
     return;
@@ -27,28 +32,30 @@ static void z_of(bool r2, double tc, double& z, double& zd) {
   zd = rate;
 }
 
-V3 ref_p(bool r2, double t) {
+V3 ref_p(Id r, double t) {
+  const double radius = radius_of(r), omega = omega_of(r);
   const double tc = tclip(t);
-  const double a = OMEGA * tc;
+  const double a = omega * tc;
   double z, zd;
-  z_of(r2, tc, z, zd);
-  return {RADIUS * std::cos(a), RADIUS * std::sin(a), z};
+  z_of(r, tc, z, zd);
+  return {radius * std::cos(a), radius * std::sin(a), z};
 }
 
-double ref_yaw(double t) {
+double ref_yaw(Id r, double t) {
   const double tc = tclip(t);
-  const double a = OMEGA * tc;
+  const double a = omega_of(r) * tc;
   return a + PI / 2;
 }
 
-V3 ref_v(bool r2, double t) {
+V3 ref_v(Id r, double t) {
+  const double radius = radius_of(r), omega = omega_of(r);
   const double tc = tclip(t);
   const bool moving = 0.0 <= t && t <= DURATION;
-  const double a = OMEGA * tc;
+  const double a = omega * tc;
   double z, zd;
-  z_of(r2, tc, z, zd);
+  z_of(r, tc, z, zd);
   if (!moving) return {0.0, 0.0, 0.0};
-  return {-RADIUS * OMEGA * std::sin(a), RADIUS * OMEGA * std::cos(a), zd};
+  return {-radius * omega * std::sin(a), radius * omega * std::cos(a), zd};
 }
 }  // namespace ref
 

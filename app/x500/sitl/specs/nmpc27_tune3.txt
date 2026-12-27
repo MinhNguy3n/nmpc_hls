@@ -1,0 +1,18 @@
+# NMPC 2027 Task 5 tuning, registered form (deviation 2026-12-26, user): SQP-B on R1, seeds 101-103, the three
+# pre-registered candidates W8m, W8m-r1/2, W8m-r2, no solver regularisation in any arm (levenberg_marquardt 0 in the
+# generated solvers); lowest median RMSE with no stop, ties within 1 cm to W8m. 9 runs. Supersedes nmpc27_tune.txt
+# (W8m removed) and nmpc27_tune2.txt (regularised RTI).
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0_sat9, one Gazebo at a time in a capped unit, no other job on
+# the PC (pgrep -af '[v]ivado|[v]itis|[x]sim|[a]iesim|[g]z sim' first). Every nmpc27* stage gets PX4_PROFILE=nmpc27
+# (MPC_TILTMAX_AIR 9, SYS_VEHICLE_RESP < 0 checked; arena_session.sh); MODE=sqp runs the -DX500_SQP=ON C++ node
+# (~/x500_cpp/build_jazzy_sqp). B1 is the Python node.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+nmpc27 tune3_W8m_R1_seed101 sqp R1 101 0.0 0 1 n2b nmpc27_B_W8m
+nmpc27 tune3_rhalf_R1_seed101 sqp R1 101 0.0 0 1 n2b nmpc27_B_rhalf
+nmpc27 tune3_r2_R1_seed101 sqp R1 101 0.0 0 1 n2b nmpc27_B_r2
+nmpc27 tune3_W8m_R1_seed102 sqp R1 102 0.0 0 1 n2b nmpc27_B_W8m
+nmpc27 tune3_rhalf_R1_seed102 sqp R1 102 0.0 0 1 n2b nmpc27_B_rhalf
+nmpc27 tune3_r2_R1_seed102 sqp R1 102 0.0 0 1 n2b nmpc27_B_r2
+nmpc27 tune3_W8m_R1_seed103 sqp R1 103 0.0 0 1 n2b nmpc27_B_W8m
+nmpc27 tune3_rhalf_R1_seed103 sqp R1 103 0.0 0 1 n2b nmpc27_B_rhalf
+nmpc27 tune3_r2_R1_seed103 sqp R1 103 0.0 0 1 n2b nmpc27_B_r2

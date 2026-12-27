@@ -1,0 +1,7 @@
+# NMPC 2027 Task 4 tilt check and SQP-node plumbing smoke (user go 2026-12-25): R3 seed 6, SQP-B with the candidate
+# W8m-r1/2 (before tuning; not an evaluation run, its tracking is not looked at). Checks: the nmpc27 PX4 profile
+# (px4_profile.txt: 9 / <= 9 / < 0), tilt_check.json (setpoint <= 9 deg + 0.1, takeoff and land included; realised
+# tilt and margin to the 10 deg stop), constant yaw on R3, the node completes with the sqp log.
+# Run with MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0_sat9, one Gazebo at a time, nothing else on the PC.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+nmpc27tilt sqpB_rhalf_R3_seed6 sqp R3 6 0.0 0 1 n2b nmpc27_B_rhalf

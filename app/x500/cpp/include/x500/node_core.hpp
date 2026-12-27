@@ -53,6 +53,10 @@ struct Config {
   bool dry = false;
   double dry_duration = 300.0;
   std::vector<std::string> ignored;  // accepted Python flags that change nothing here
+  // NMPC 2027 (plan Task 4): --mode sqp = the SQP backend in this process (SqpLink) instead of the remote PL server;
+  // --variant A|B, --conv (the converged arm, B only), --sqp-weights NAME (a set of nmpc27_gen.hpp / weights.json)
+  std::string mode = "px4cl", sqp_variant = "B", sqp_weights;
+  bool sqp_conv = false;
 };
 // The Python node's flags (the C3N-F2 subset); throws std::invalid_argument on anything outside it.
 // allow_drawn: the harness only (the charge then comes from the tape).
@@ -192,7 +196,10 @@ class NodeCore {
   std::function<void(Job)> post_;
   Consts consts_;
   V3 u_scale_;
-  bool r2_, n2b_;
+  ref::Id ref_id_;
+  bool n2b_;
+  bool yaw_const_;  // NMPC 2027: --yaw-mode constant (R3): references.ref_yaw(..., "constant") = pi / 2
+  double yaw_at(double t) const { return yaw_const_ ? PI / 2 : ref::ref_yaw(ref_id_, t); }
 
   // state (executor thread)
   std::optional<State> state_;

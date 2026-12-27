@@ -26,7 +26,16 @@ def test_b1_feedforward_is_the_derivative_of_the_reference_velocity(name):
         assert np.allclose(r.a, fd, atol=1e-6)
 
 
-@pytest.mark.parametrize("name", REF.NAMES)
+def test_b1_feedforward_r3_nmpc2027():
+    """R3's feed-forward acceleration: 0.75^2 / 0.43 = 1.308 m/s^2, inside the 10 deg envelope and below a_sat (9 deg)."""
+    ts = np.r_[np.linspace(-1.0, REF.DURATION + 1.0, 40001), 0.0, REF.DURATION]
+    a = np.array([REF.ref_at("R3", t).a for t in ts])
+    n = np.hypot(a[:, 0], a[:, 1])
+    assert np.abs(a[:, 2]).max() == 0.0 and n.max() == pytest.approx(0.75 ** 2 / 0.43)
+    assert n.max() < A_ENV and n.max() < 9.81 * math.tan(math.radians(9.0))
+
+
+@pytest.mark.parametrize("name", ("R1", "R2"))
 def test_b1_feedforward_envelope_including_start_and_end(name):
     ts = np.r_[np.linspace(-1.0, REF.DURATION + 1.0, 40001), 0.0, REF.DURATION]
     a = np.array([REF.ref_at(name, t).a for t in ts])

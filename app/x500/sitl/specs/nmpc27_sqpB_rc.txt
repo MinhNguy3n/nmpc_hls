@@ -1,0 +1,36 @@
+# NMPC 2027 Task 6, H4 comparator block (deviation 2026-12-26, user): SQP-B on R1, R2 and R3 x seeds 1-10 (30 runs) at
+# RTF r_c = 0.25, paired by seed with the conv block (nmpc27_conv.txt, also at r_c). H4 only; not pooled with the 0.5
+# runs. Run with WORLD=arena_7x8_rtf0p25 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0_sat9, one Gazebo at a time in a
+# capped unit, no other job on the PC (pgrep -af '[v]ivado|[v]itis|[x]sim|[a]iesim|[g]z sim' first). Every nmpc27*
+# stage gets PX4_PROFILE=nmpc27; R3 flies constant yaw. Weights: nmpc27_B args (W8m, Task 5).
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+nmpc27 sqpBrc_R1_seed1 sqp R1 1 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed2 sqp R1 2 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed3 sqp R1 3 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed4 sqp R1 4 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed5 sqp R1 5 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed6 sqp R1 6 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed7 sqp R1 7 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed8 sqp R1 8 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed9 sqp R1 9 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R1_seed10 sqp R1 10 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed1 sqp R2 1 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed2 sqp R2 2 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed3 sqp R2 3 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed4 sqp R2 4 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed5 sqp R2 5 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed6 sqp R2 6 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed7 sqp R2 7 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed8 sqp R2 8 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed9 sqp R2 9 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R2_seed10 sqp R2 10 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed1 sqp R3 1 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed2 sqp R3 2 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed3 sqp R3 3 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed4 sqp R3 4 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed5 sqp R3 5 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed6 sqp R3 6 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed7 sqp R3 7 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed8 sqp R3 8 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed9 sqp R3 9 0.0 0 1 n2b nmpc27_B
+nmpc27 sqpBrc_R3_seed10 sqp R3 10 0.0 0 1 n2b nmpc27_B

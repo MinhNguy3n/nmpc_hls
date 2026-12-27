@@ -129,7 +129,8 @@ def _args(argv: list) -> dict:
          "ref_start": False, "charge_fixed": None, "charge_mode": "board_distribution", "remote": None,
          "remote_model": None, "remote_deadline": 0.05, "hil_max_consecutive": 3, "hil_max_miss_frac": 0.01,
          "stale_odom": 0.030, "stale_acc": 0.080, "stale_ticks": 3, "gt_off": False, "system_time": False,
-         "gc_pause_active": False, "gt_topic": "/model/x500_sniff_mocap_0/odometry_gt", "lean_callbacks": False}
+         "gc_pause_active": False, "gt_topic": "/model/x500_sniff_mocap_0/odometry_gt", "lean_callbacks": False,
+         "mode": "px4cl", "variant": "B", "conv": False, "sqp_weights": None}   # mode..sqp_weights: NMPC 2027
     conv = {"seed": int, "weights": int, "charge_fixed": float, "remote_deadline": float, "hil_max_consecutive": int,
             "hil_max_miss_frac": float, "stale_odom": float, "stale_acc": float, "stale_ticks": int}
     flat = []
@@ -138,7 +139,7 @@ def _args(argv: list) -> dict:
     i = 0
     while i < len(flat):
         k = flat[i][2:].replace("-", "_") if flat[i].startswith("--") else None
-        if k in ("ref_start", "gt_off", "system_time", "gc_pause_active", "lean_callbacks"):
+        if k in ("ref_start", "gt_off", "system_time", "gc_pause_active", "lean_callbacks", "conv"):
             a[k] = True
         elif k in a and i + 1 < len(flat):
             i += 1
@@ -182,13 +183,22 @@ def convert(run: Path) -> dict:
                "rtt": _st(rows[rows[:, 4] == 0, 5] if len(rows) else []),
                "server_compute": _st(rows[:, 6] if len(rows) else []), "pl_run": _st(rows[:, 7] if len(rows) else [])}
     model = a["gt_topic"].split("/")[2] if a["gt_topic"].count("/") >= 3 else a["gt_topic"]
-    label = ("HIL engineering (Gazebo SITL plant, KV260 board solver over TCP; no tracking claim); "
+    sqp = a["mode"] == "sqp"   # NMPC 2027: the SQP backend in the node's own process (no remote server)
+    solver = (f"sqp {a['variant']}{' conv' if a['conv'] else ' rti'} {a['sqp_weights']} (in the node process)" if sqp
+              else f"board {a['remote']}")
+    label = (("Gazebo SITL plant, SQP backend in the C++ node's process (NMPC 2027; SIL when the node runs on the PC, "
+              "HIL when it runs on the KV260); " if sqp else
+              "HIL engineering (Gazebo SITL plant, KV260 board solver over TCP; no tracking claim); ")
              + LABEL_BASE.format(model=model, point=a["px4cl_point"]) + "; node: x500_cpp_node (C++)")
+    if sqp:
+        hil_sum["label"] = "the solver link (SQP backend in process): timeouts = solves not accepted (no plan)"
+        np.savez_compressed(run / "sqp.npz", a=load_raw(raw, "sqp"))
     gaps = s.get("gaps", {})
     stg = stages if stages.ndim == 2 else np.zeros((0, 14))
     info = {
-        "label": label, "node": "x500_cpp_node", "px4cl_point": a["px4cl_point"], "mode": "px4cl", "ref": a["ref"],
-        "yaw_mode": a["yaw_mode"], "seed": a["seed"], "solver": f"board {a['remote']}", "weights": a["weights"],
+        "label": label, "node": "x500_cpp_node", "px4cl_point": a["px4cl_point"], "mode": a["mode"], "ref": a["ref"],
+        "yaw_mode": a["yaw_mode"], "seed": a["seed"], "solver": solver, "weights": a["weights"],
+        "sqp": {"variant": a["variant"], "conv": a["conv"], "weights": a["sqp_weights"]} if sqp else None,
         "nu": 3, "charge_mode": a["charge_mode"], "charge_times": None, "switch_interval": None,
         "charge_fixed": a["charge_fixed"], "gc_pause_active": a["gc_pause_active"], "lead": 0.0, "stall": [0, 1.0],
         "ref_start": a["ref_start"], "state_est": a["state_est"],
@@ -242,7 +252,12 @@ def convert(run: Path) -> dict:
             "cbspans": "wall_start wall_end kind cpu_s (executor-thread callbacks; kinds in cbspans.npz 'kinds')",
             "stages": "k m_tick0 n2b_s m_tick1 m_job0 m_sent m_reply m_ready rtt_s t_compute_s t_hw_s m_call "
                       "t_srv_recv t_srv_send (monotonic s; the tick sends the request, the solver thread reads the "
-                      "reply)"}}
+                      "reply)",
+            "sqp": "k accepted cold nlp_status sqp_iter qp_status qp_iter t_prep_us t_fb_us t_total_us res_stat "
+                   "res_eq cost slack_acc slack_az slack_v a_ratio0 m_reply t_diag_us (NMPC 2027, mode sqp only; "
+                   "slacks are dimensionless violations of the normalized constraints; t_prep/t_fb: both RTI phases "
+                   "run after the state arrives, so t_fb is the QP feedback solve time, not an RTI feedback delay; "
+                   "app/x500/cpp/include/x500/sqp_link.hpp)"}}
     (run / "arena.json").write_text(json.dumps(info, indent=1, default=float))
     return info
 

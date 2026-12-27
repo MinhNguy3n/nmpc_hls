@@ -1,0 +1,8 @@
+# NMPC 2027 Task 5 RTF check (plan, deviation 2026-12-26): r_c = the largest RTF in {0.5, 0.25, 0.1, 0.05} at which
+# SQP-B-conv on R1 seed 6 has 0 late ticks (the node's sim-time deadline); then SQP-B on R1 seed 6 at 0.5 and at r_c,
+# |dRMSE| <= 1 mm, else stop and report. One spec per world; run with WORLD=<world below>, MODEL=x500_est_mocap
+# PX4CL_POINT=x500_est_h0_sat9, one Gazebo at a time, no other job on the PC. Step by step, from 0.5 down; a slower
+# step only if the faster one had a late tick; the SQP-B line of a slower world only at r_c.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+# WORLD=arena_7x8_rtf0p05
+nmpc27 rtf0p05_conv_R1_seed6 sqp R1 6 0.0 0 1 n2b nmpc27_Bconv
