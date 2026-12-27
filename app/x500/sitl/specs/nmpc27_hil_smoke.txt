@@ -1,0 +1,13 @@
+# NMPC 2027 Task 7 HIL smoke: SQP-B on R1 seed 6, the node on the KV260 (x500_node --mode sqp, solver in its own
+# process on the A53), PX4 SITL + Gazebo here at the standard RTF 0.5 (world arena_7x8), the same flags as the SIL
+# SQP-B arm (args/nmpc27_B.args). Stage nmpc27hil gets PX4_PROFILE=nmpc27 like every nmpc27* stage.
+# The board first (the user, three terminals): sudo python3 ~/x500_hil/nmpc27/tools/nmpc27_sched.py ;
+# bash ~/x500_hil/nmpc27/tools/nmpc27_board.sh hil-runner . Then here (no other job on the PC):
+#   cd app/x500/sitl && HILK=1 HILK_CHECK=15 GT_OFF=1 WORLD=arena_7x8 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0_sat9 \
+#     ./batch.sh specs/nmpc27_hil_smoke.txt
+# HILK_CHECK=15: a 15 s decode check of the node's topics on the board before the run (first contact on the new LAN).
+# After the run: python3 app/x500/nmpc27/hil_smoke.py RUN_DIR --json app/x500/nmpc27/results/hil_smoke.json
+# A repeat after the HPIPM SPEED rebuild (plan) uses stage nmpc27hil2 (batch.sh refuses an existing stage/tag) and
+# hil_smoke.py --attempt 2.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+nmpc27hil sqpB_R1_seed6 sqp R1 6 0.0 0 1 n2b nmpc27_B

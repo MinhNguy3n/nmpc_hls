@@ -1,0 +1,41 @@
+# NMPC 2027 Task 7 HIL block: SQP-B on R1, R2, R3 x seeds 1-10 (30 runs), the node on the KV260 over the direct cable
+# (board 10.42.0.48), PX4 SITL + Gazebo here at the standard RTF 0.5 (world arena_7x8); the SIL SQP-B flags
+# (args/nmpc27_B.args). Paired in the analysis with the Task 6 SIL B1 runs (B1 is PX4 alone, never on the board).
+# R3 flies with constant yaw (arena_session.sh, as in SIL). Stage nmpc27hilB (the smoke used nmpc27hil).
+# Board first (the user): terminal A  sudo python3 ~/x500_hil/nmpc27/tools/nmpc27_sched.py ;
+#                         terminal B  bash ~/x500_hil/nmpc27/tools/nmpc27_board.sh hil-runner .
+# Then here (no other job on the PC during the block):
+#   cd app/x500/sitl && HILK=1 GT_OFF=1 WORLD=arena_7x8 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0_sat9 \
+#     ./batch.sh specs/nmpc27_hil_block.txt
+# No seed is added after a verdict. Checks only between runs/after the block, never while Gazebo runs.
+# STAGE TAG MODE REF SEED LEAD_S WEIGHTS REFSTART STATEEST EXTRA
+nmpc27hilB sqpB_R1_seed1 sqp R1 1 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed2 sqp R1 2 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed3 sqp R1 3 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed4 sqp R1 4 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed5 sqp R1 5 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed6 sqp R1 6 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed7 sqp R1 7 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed8 sqp R1 8 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed9 sqp R1 9 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R1_seed10 sqp R1 10 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed1 sqp R2 1 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed2 sqp R2 2 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed3 sqp R2 3 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed4 sqp R2 4 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed5 sqp R2 5 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed6 sqp R2 6 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed7 sqp R2 7 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed8 sqp R2 8 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed9 sqp R2 9 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R2_seed10 sqp R2 10 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed1 sqp R3 1 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed2 sqp R3 2 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed3 sqp R3 3 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed4 sqp R3 4 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed5 sqp R3 5 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed6 sqp R3 6 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed7 sqp R3 7 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed8 sqp R3 8 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed9 sqp R3 9 0.0 0 1 n2b nmpc27_B
+nmpc27hilB sqpB_R3_seed10 sqp R3 10 0.0 0 1 n2b nmpc27_B
