@@ -1,0 +1,28 @@
+# NMPC 2027, EXPLORATORY (after the H1 verdict; deviations log 2026-12-27, criteria fixed before any R1/R2 SPEED data):
+# 20 HIL runs of SQP-B with HPIPM SPEED on R1 and R2, seeds 1-10; as nmpc27_hil_speed.txt (R3) otherwise: the same
+# SPEED node (board: NMPC27_GEN=speed hil-runner; sha256 deab26ec6be2..., checked per run), RTF 0.5, cable, GT_OFF.
+# Board: terminal A `sudo python3 ~/x500_hil/nmpc27/tools/nmpc27_sched.py`,
+#        terminal B `NMPC27_GEN=speed bash ~/x500_hil/nmpc27/tools/nmpc27_board.sh hil-runner`.
+# Run (PC): cd app/x500/sitl && HILK=1 GT_OFF=1 WORLD=arena_7x8 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0_sat9 \
+#   ./batch.sh specs/nmpc27_hil_speed_r12.txt
+# Analysis afterwards: analyze_hil_speed.py r12 -> results/hil_speed_eval_r12.json
+nmpc27hilS sqpBspeed_R1_seed1 sqp R1 1 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed2 sqp R1 2 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed3 sqp R1 3 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed4 sqp R1 4 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed5 sqp R1 5 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed6 sqp R1 6 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed7 sqp R1 7 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed8 sqp R1 8 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed9 sqp R1 9 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R1_seed10 sqp R1 10 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed1 sqp R2 1 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed2 sqp R2 2 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed3 sqp R2 3 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed4 sqp R2 4 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed5 sqp R2 5 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed6 sqp R2 6 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed7 sqp R2 7 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed8 sqp R2 8 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed9 sqp R2 9 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R2_seed10 sqp R2 10 0.0 0 1 n2b nmpc27_B

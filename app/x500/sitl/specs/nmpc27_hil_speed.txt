@@ -1,0 +1,17 @@
+# NMPC 2027, EXPLORATORY (after the H1 verdict; deviations log 2026-12-27): 10 HIL runs of SQP-B with HPIPM SPEED on
+# R3, seeds 1-10; otherwise as the HIL block (nmpc27_hil_block.txt): RTF 0.5, cable, GT_OFF, scheduling helper.
+# The board must run the SPEED node: terminal A `sudo python3 ~/x500_hil/nmpc27/tools/nmpc27_sched.py`, terminal B
+# `NMPC27_GEN=speed bash ~/x500_hil/nmpc27/tools/nmpc27_board.sh hil-runner` (after NMPC27_GEN=speed build-hil-node);
+# each run's runner_cmd.json records the binary path and sha256 (analyze_hil_speed.py checks build_sqp_ros_speed).
+# Run (PC): cd app/x500/sitl && HILK=1 GT_OFF=1 WORLD=arena_7x8 MODEL=x500_est_mocap PX4CL_POINT=x500_est_h0_sat9 \
+#   ./batch.sh specs/nmpc27_hil_speed.txt
+nmpc27hilS sqpBspeed_R3_seed1 sqp R3 1 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed2 sqp R3 2 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed3 sqp R3 3 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed4 sqp R3 4 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed5 sqp R3 5 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed6 sqp R3 6 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed7 sqp R3 7 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed8 sqp R3 8 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed9 sqp R3 9 0.0 0 1 n2b nmpc27_B
+nmpc27hilS sqpBspeed_R3_seed10 sqp R3 10 0.0 0 1 n2b nmpc27_B

@@ -1,0 +1,95 @@
+{
+ "reproduces_hil": true,
+ "cases": {
+  "seed1": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed2": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed3": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed4": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed5": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed6": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed7": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed8": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed9": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  },
+  "seed10": {
+   "ok": true,
+   "requests": 800,
+   "u0_identical": 800,
+   "iterations_identical": 800,
+   "statuses_identical": 800,
+   "u0_max_abs_diff": 0.0,
+   "first_mismatch_k": null
+  }
+ }
+}

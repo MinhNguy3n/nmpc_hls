@@ -1,0 +1,146 @@
+{
+ "label": "exploratory (after the H1 verdict); open-loop replay of the HIL block's R3 request sequences",
+ "go_ms": 40.48,
+ "late_ms": 42.0,
+ "requests": 8000,
+ "balance": {
+  "t_prep_ms": {
+   "n": 8000,
+   "median": 1.402221,
+   "p99": 1.6394662,
+   "max": 2.069099
+  },
+  "t_fb_ms": {
+   "n": 8000,
+   "median": 22.735882500000002,
+   "p99": 38.142485060000006,
+   "max": 47.912399
+  },
+  "t_total_plus_diag_ms": {
+   "n": 8000,
+   "median": 24.929515000000002,
+   "p99": 40.36143606000003,
+   "max": 50.32238
+  },
+  "over_42_ms": 46,
+  "over_go_ms": 80,
+  "qp_iter": {
+   "n": 8000,
+   "median": 24.0,
+   "p99": 37.0,
+   "max": 46.0
+  },
+  "rejected": 0,
+  "nlp_status_nonzero": 0,
+  "qp_status_nonzero": 0
+ },
+ "speed": {
+  "t_prep_ms": {
+   "n": 8000,
+   "median": 1.4465095,
+   "p99": 1.6601569,
+   "max": 2.103958
+  },
+  "t_fb_ms": {
+   "n": 8000,
+   "median": 15.453979499999999,
+   "p99": 24.13145337000001,
+   "max": 29.750544
+  },
+  "t_total_plus_diag_ms": {
+   "n": 8000,
+   "median": 17.759238500000002,
+   "p99": 26.465254190000007,
+   "max": 32.153324
+  },
+  "over_42_ms": 0,
+  "over_go_ms": 0,
+  "qp_iter": {
+   "n": 8000,
+   "median": 22.0,
+   "p99": 36.0,
+   "max": 43.0
+  },
+  "rejected": 0,
+  "nlp_status_nonzero": 0,
+  "qp_status_nonzero": 0
+ },
+ "hil_logged_balance": {
+  "t_fb_ms": {
+   "n": 8000,
+   "median": 23.4049775,
+   "p99": 40.10041750000001,
+   "max": 50.51434
+  },
+  "t_total_plus_diag_ms": {
+   "n": 8000,
+   "median": 25.865040500000003,
+   "p99": 42.63450192000002,
+   "max": 53.06519600000001
+  },
+  "over_42_ms": 103,
+  "qp_iter": {
+   "n": 8000,
+   "median": 24.0,
+   "p99": 37.0,
+   "max": 46.0
+  }
+ },
+ "speed_minus_balance": {
+  "u0_max_abs_ms": 0.19444999936650872,
+  "u0_median_abs_ms": 6.31359380036476e-06,
+  "share_within_1e-6": 0.298,
+  "nlp_status_agree": 1.0,
+  "qp_status_agree": 1.0,
+  "qp_iter_diff": {
+   "n": 8000,
+   "median": -3.0,
+   "p99": 7.0,
+   "max": 17.0
+  }
+ },
+ "per_case": {
+  "seed1": {
+   "balance_max_ms": 47.53853,
+   "speed_max_ms": 29.903269
+  },
+  "seed2": {
+   "balance_max_ms": 46.88739,
+   "speed_max_ms": 28.505395
+  },
+  "seed3": {
+   "balance_max_ms": 43.56259800000001,
+   "speed_max_ms": 29.748483
+  },
+  "seed4": {
+   "balance_max_ms": 42.763773,
+   "speed_max_ms": 30.212742
+  },
+  "seed5": {
+   "balance_max_ms": 48.585295,
+   "speed_max_ms": 28.723921999999998
+  },
+  "seed6": {
+   "balance_max_ms": 47.002320000000005,
+   "speed_max_ms": 32.153324
+  },
+  "seed7": {
+   "balance_max_ms": 48.189066999999994,
+   "speed_max_ms": 30.926826
+  },
+  "seed8": {
+   "balance_max_ms": 44.29031499999999,
+   "speed_max_ms": 27.213043
+  },
+  "seed9": {
+   "balance_max_ms": 50.32238,
+   "speed_max_ms": 28.761914
+  },
+  "seed10": {
+   "balance_max_ms": 47.174589,
+   "speed_max_ms": 27.021337
+  }
+ },
+ "go": true,
+ "decision": "GO: run the 10-run exploratory HIL block (SQP-B-SPEED, R3)"
+}
